@@ -1,12 +1,15 @@
-
 let libraryHandle = null;
 
-
 async function getLibraryHandle() {
-  const expectedName = viewerPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+  const expectedName = viewerPath
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop();
 
   if (libraryHandle) {
-    const permission = await libraryHandle.queryPermission({ mode: "readwrite" });
+    const permission = await libraryHandle.queryPermission({
+      mode: "readwrite",
+    });
     if (permission === "granted") return libraryHandle;
   }
 
@@ -42,7 +45,7 @@ async function getLibraryHandle() {
   const handle = await window.showDirectoryPicker({
     id: "comic-library",
     mode: "readwrite",
-    ...(savedHandle ? { startIn: savedHandle } : {})
+    ...(savedHandle ? { startIn: savedHandle } : {}),
   });
 
   if (handle.name !== expectedName) {
@@ -64,7 +67,10 @@ async function getLibraryHandle() {
 }
 
 async function validateOutputFolder(handle) {
-  const name = viewerPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+  const name = viewerPath
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop();
 
   try {
     await handle.getFileHandle(".snapshot.json");
@@ -79,7 +85,7 @@ let outputFolderHandle = null;
 async function getOutputFolderHandle() {
   if (outputFolderHandle) {
     const permission = await outputFolderHandle.queryPermission({
-      mode: "readwrite"
+      mode: "readwrite",
     });
 
     if (permission === "granted") {
@@ -105,12 +111,12 @@ async function getOutputFolderHandle() {
 
   if (savedHandle) {
     let permission = await savedHandle.queryPermission({
-      mode: "readwrite"
+      mode: "readwrite",
     });
 
     if (permission !== "granted") {
       permission = await savedHandle.requestPermission({
-        mode: "readwrite"
+        mode: "readwrite",
       });
     }
 
@@ -130,7 +136,7 @@ async function getOutputFolderHandle() {
   const handle = await window.showDirectoryPicker({
     id: "comic-viewer-output",
     mode: "readwrite",
-    ...(savedHandle ? { startIn: savedHandle } : {})
+    ...(savedHandle ? { startIn: savedHandle } : {}),
   });
 
   await validateOutputFolder(handle);
@@ -154,105 +160,105 @@ async function ensureFolderPermissions() {
   return root;
 }
 
-async function copyFolder(source, destination) {
-  const tasks = [];
+const STATUS_DB_NAME = "comic-viewer";
+const STATUS_STORE_NAME = "settings";
+const STATUS_HANDLE_KEY = "comic-move-directory";
 
-  for await (const [name, entry] of source.entries()) {
-    if (entry.kind === "directory") {
-      const child = await destination.getDirectoryHandle(name, {
-        create: true
-      });
+function openStatusDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(STATUS_DB_NAME, 1);
 
-      tasks.push(() => copyFolder(entry, child));
-    } else {
-      tasks.push(async () => {
-        const file = await entry.getFile();
-        const target = await destination.getFileHandle(name, {
-          create: true
-        });
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore(STATUS_STORE_NAME);
+    };
 
-        const writable = await target.createWritable();
-
-        try {
-          await file.stream().pipeTo(writable);
-        } catch (error) {
-          await writable.abort().catch(() => {});
-          throw error;
-        }
-      });
-    }
-  }
-
-  // 同時最多複製 8 個檔案
-  const workers = Array.from(
-    { length: Math.min(4, tasks.length) },
-    async () => {
-      while (tasks.length) {
-        const task = tasks.shift();
-        await task();
-      }
-    }
-  );
-
-  await Promise.all(workers);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
 }
 
-async function compareFolders(source, destination) {
-  const sourceEntries = new Map();
+async function saveStatusHandle(handle) {
+  const db = await openStatusDB();
 
-  for await (const [name, entry] of source.entries()) {
-    sourceEntries.set(name, entry);
-  }
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STATUS_STORE_NAME, "readwrite");
 
-  const destinationEntries = new Map();
+    transaction.objectStore(STATUS_STORE_NAME).put(handle, STATUS_HANDLE_KEY);
 
-  for await (const [name, entry] of destination.entries()) {
-    destinationEntries.set(name, entry);
-  }
+    transaction.oncomplete = () => {
+      db.close();
+      resolve();
+    };
 
-  if (sourceEntries.size !== destinationEntries.size) {
-    return false;
-  }
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
 
-  for (const [name, entry] of sourceEntries) {
-    const target = destinationEntries.get(name);
+async function getStatusHandle() {
+  const db = await openStatusDB();
 
-    if (!target || entry.kind !== target.kind) {
-      return false;
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STATUS_STORE_NAME, "readonly");
+    const request = transaction
+      .objectStore(STATUS_STORE_NAME)
+      .get(STATUS_HANDLE_KEY);
+
+    request.onsuccess = () => {
+      db.close();
+      resolve(request.result);
+    };
+
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function getAuthorizedStatusHandle() {
+  let handle = await getStatusHandle();
+
+  let permission = handle
+    ? await handle.queryPermission({ mode: "read" })
+    : "prompt";
+
+  if (permission !== "granted") {
+    handle = await window.showDirectoryPicker({
+      id: "comic-viewer",
+      mode: "read",
+      ...(handle ? { startIn: handle } : {}),
+    });
+
+    if (handle.name !== "comic_library_viewer") {
+      throw new Error("請選擇 comic_library_viewer 專案根目錄");
     }
 
-    if (entry.kind === "directory") {
-      if (!(await compareFolders(entry, target))) {
-        return false;
-      }
-    } else {
-      const sourceFile = await entry.getFile();
-      const targetFile = await target.getFile();
-
-      if (sourceFile.size !== targetFile.size) {
-        return false;
-      }
-
-      const sourceHash = await crypto.subtle.digest(
-        "SHA-256",
-        await sourceFile.arrayBuffer()
-      );
-
-      const targetHash = await crypto.subtle.digest(
-        "SHA-256",
-        await targetFile.arrayBuffer()
-      );
-
-      const a = new Uint8Array(sourceHash);
-      const b = new Uint8Array(targetHash);
-
-      if (!a.every((value, index) => value === b[index])) {
-        return false;
-      }
-    }
+    await saveStatusHandle(handle);
   }
 
-  return true;
+  return handle.getFileHandle("_comic_move_status.json");
+}
+
+async function readMoveStatus(handle) {
+  const file = await handle.getFile();
+  const content = await file.text();
+
+  return JSON.parse(content);
+}
+
+async function waitForComicMove(requestId, handle) {
+  while (true) {
+    const status = await readMoveStatus(handle);
+
+    if (status.request_id === requestId) {
+      if (status.status === "success") {
+        return;
+      }
+
+      if (status.status === "error") {
+        throw new Error(status.message || "漫畫移動失敗");
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
 }
 
 async function scanDirectory(folder) {
@@ -272,13 +278,13 @@ async function scanDirectory(folder) {
     }
 
     imageFiles.sort((a, b) =>
-      a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
     );
 
     const item = {
       name,
       type: imageFiles.length ? "image" : "folder",
-      images: imageFiles
+      images: imageFiles,
     };
 
     if (item.type === "image") {
@@ -291,7 +297,7 @@ async function scanDirectory(folder) {
   const sort = (a, b) =>
     a.name.localeCompare(b.name, undefined, {
       numeric: true,
-      sensitivity: "base"
+      sensitivity: "base",
     });
 
   return [...folders.sort(sort), ...images.sort(sort)];
@@ -300,15 +306,25 @@ async function scanDirectory(folder) {
 function toFileUrl(path) {
   const normalized = path.replace(/\\/g, "/");
 
-  return "file:///" + normalized
-    .split("/")
-    .map((part, index) =>
-      index === 0 ? part : encodeURIComponent(part)
-    )
-    .join("/");
+  return (
+    "file:///" +
+    normalized
+      .split("/")
+      .map((part, index) => (index === 0 ? part : encodeURIComponent(part)))
+      .join("/")
+  );
 }
 
-async function regenerateIndex(folder, folderPath) {
+function toWindowsPath(root, ...parts) {
+  const base = root.replace(/\//g, "\\").replace(/\\+$/, "");
+
+  return [
+    base,
+    ...parts.map((part) => part.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")),
+  ].join("\\");
+}
+
+async function regenerateIndex(folder, folderPath, excludeName = null) {
   const output = await getOutputFolderHandle();
 
   let directory = output;
@@ -317,9 +333,8 @@ async function regenerateIndex(folder, folderPath) {
     directory = await directory.getDirectoryHandle(part);
   }
 
-  const htmlName = folderPath.length === 0
-    ? `${output.name}.html`
-    : "index.html";
+  const htmlName =
+    folderPath.length === 0 ? `${output.name}.html` : "index.html";
 
   const file = await directory.getFileHandle(htmlName);
   const content = await (await file.getFile()).text();
@@ -332,24 +347,25 @@ async function regenerateIndex(folder, folderPath) {
     throw new Error(`找不到 ${htmlName} 的漫畫列表`);
   }
 
-  const items = await scanDirectory(folder);
+  const items = (await scanDirectory(folder)).filter(
+    (item) => item.name !== excludeName,
+  );
   const cards = [];
   const searchItems = [];
 
   for (const item of items) {
     const path = [...folderPath, item.name].join("/");
-    const link = item.type === "folder"
-    ? `${encodeURIComponent(item.name)}/index.html`
-    : `${encodeURIComponent(item.name)}.html`;
+    const link =
+      item.type === "folder"
+        ? `${encodeURIComponent(item.name)}/index.html`
+        : `${encodeURIComponent(item.name)}.html`;
 
-    const thumb = item.type === "image"
-      ? toFileUrl([
-          viewerPath,
-          ...folderPath,
-          item.name,
-          item.images[0]
-        ].join("/"))
-      : "";
+    const thumb =
+      item.type === "image"
+        ? toFileUrl(
+            [viewerPath, ...folderPath, item.name, item.images[0]].join("/"),
+          )
+        : "";
 
     const card = renderItem(item, path, link, thumb);
 
@@ -360,16 +376,16 @@ async function regenerateIndex(folder, folderPath) {
       type: item.type,
       link,
       thumb,
-      path
+      path,
     });
   }
 
-  list.replaceChildren(...cards.map(card => doc.importNode(card, true)));
+  list.replaceChildren(...cards.map((card) => doc.importNode(card, true)));
 
   const scripts = [...doc.querySelectorAll("script")];
 
-  const searchScript = scripts.find(script =>
-    script.textContent.includes("const all = ")
+  const searchScript = scripts.find((script) =>
+    script.textContent.includes("const all = "),
   );
 
   if (!searchScript) {
@@ -378,14 +394,14 @@ async function regenerateIndex(folder, folderPath) {
 
   searchScript.textContent = searchScript.textContent.replace(
     /const all = \[[\s\S]*?\];/,
-    () => `const all = ${JSON.stringify(searchItems)};`
+    () => `const all = ${JSON.stringify(searchItems)};`,
   );
 
   return {
     doc,
     htmlName,
     folderPath,
-    searchItems
+    searchItems,
   };
 }
 
@@ -404,7 +420,7 @@ async function writeIndexHtml(result) {
 
   try {
     await writable.write(
-      "<!DOCTYPE html>\n" + result.doc.documentElement.outerHTML
+      "<!DOCTYPE html>\n" + result.doc.documentElement.outerHTML,
     );
 
     await writable.close();
@@ -420,40 +436,40 @@ async function syncMovedComicSearch(oldPath, newPath) {
   const outputUrl = new URL(location.href);
   const segments = outputUrl.pathname.split("/");
   const rootIndex = segments.findIndex(
-    segment => decodeURIComponent(segment) === output.name
+    (segment) => decodeURIComponent(segment) === output.name,
   );
 
   if (rootIndex === -1) {
     throw new Error("無法定位 HTML 輸出根目錄");
   }
 
-  outputUrl.pathname =
-    segments.slice(0, rootIndex + 1).join("/") + "/";
+  outputUrl.pathname = segments.slice(0, rootIndex + 1).join("/") + "/";
 
   const newLink = new URL(
     newPath.split("/").map(encodeURIComponent).join("/") + ".html",
-    outputUrl
+    outputUrl,
   ).href;
 
   const oldPrefix = toFileUrl(`${viewerPath}/${oldPath}/`);
   const newPrefix = toFileUrl(`${viewerPath}/${newPath}/`);
 
-  const updateItems = items => items.map(item => {
-    if (item.path !== oldPath) return item;
+  const updateItems = (items) =>
+    items.map((item) => {
+      if (item.path !== oldPath) return item;
 
-    const oldThumb = new URL(item.thumb, location.href).href;
+      const oldThumb = new URL(item.thumb, location.href).href;
 
-    return {
-      ...item,
-      path: newPath,
-      link: newLink,
-      thumb: oldThumb.startsWith(oldPrefix)
-        ? newPrefix + oldThumb.slice(oldPrefix.length)
-        : oldThumb
-    };
-  });
+      return {
+        ...item,
+        path: newPath,
+        link: newLink,
+        thumb: oldThumb.startsWith(oldPrefix)
+          ? newPrefix + oldThumb.slice(oldPrefix.length)
+          : oldThumb,
+      };
+    });
 
-  const originalItem = all.find(item => item.path === oldPath);
+  const originalItem = all.find((item) => item.path === oldPath);
 
   if (!originalItem) {
     throw new Error(`找不到搬移漫畫的搜尋資料：${oldPath}`);
@@ -483,26 +499,22 @@ async function syncMovedComicSearch(oldPath, newPath) {
       directory = await directory.getDirectoryHandle(part);
     }
 
-    const htmlName = path
-      ? "index.html"
-      : `${output.name}.html`;
+    const htmlName = path ? "index.html" : `${output.name}.html`;
 
     const file = await directory.getFileHandle(htmlName);
     const content = await (await file.getFile()).text();
 
     const doc = new DOMParser().parseFromString(content, "text/html");
 
-    const script = [...doc.querySelectorAll("script")].find(
-      element => element.textContent.includes("const all = ")
+    const script = [...doc.querySelectorAll("script")].find((element) =>
+      element.textContent.includes("const all = "),
     );
 
     if (!script) {
       throw new Error(`${htmlName} 找不到搜尋資料`);
     }
 
-    const match = script.textContent.match(
-      /const all = (\[[\s\S]*?\]);/
-    );
+    const match = script.textContent.match(/const all = (\[[\s\S]*?\]);/);
 
     if (!match) {
       throw new Error(`${htmlName} 搜尋資料格式錯誤`);
@@ -512,7 +524,7 @@ async function syncMovedComicSearch(oldPath, newPath) {
 
     // 移除舊路徑與重複的新路徑紀錄
     const updatedItems = updateItems(items).filter(
-      item => item.path !== newPath
+      (item) => item.path !== newPath,
     );
 
     // 將搬移後的漫畫加入搜尋索引
@@ -520,15 +532,13 @@ async function syncMovedComicSearch(oldPath, newPath) {
 
     script.textContent = script.textContent.replace(
       /const all = \[[\s\S]*?\];/,
-      () => `const all = ${JSON.stringify(updatedItems)};`
+      () => `const all = ${JSON.stringify(updatedItems)};`,
     );
 
     const writable = await file.createWritable();
 
     try {
-      await writable.write(
-        "<!DOCTYPE html>\n" + doc.documentElement.outerHTML
-      );
+      await writable.write("<!DOCTYPE html>\n" + doc.documentElement.outerHTML);
       await writable.close();
     } catch (error) {
       await writable.abort().catch(() => {});
@@ -561,10 +571,7 @@ async function regenerateChapter(oldPath, newPath) {
   const sourcePath = doc.querySelector("#comic-source-path");
 
   if (sourcePath) {
-    sourcePath.textContent = newPath
-      .split("/")
-      .slice(0, -1)
-      .join("/");
+    sourcePath.textContent = newPath.split("/").slice(0, -1).join("/");
   }
 
   const oldPrefix = toFileUrl(`${viewerPath}/${oldPath}/`);
@@ -573,7 +580,7 @@ async function regenerateChapter(oldPath, newPath) {
   const segments = url.pathname.split("/");
 
   const outputIndex = segments.findIndex(
-    segment => decodeURIComponent(segment) === output.name
+    (segment) => decodeURIComponent(segment) === output.name,
   );
 
   if (outputIndex === -1) {
@@ -581,14 +588,11 @@ async function regenerateChapter(oldPath, newPath) {
   }
 
   const outputRootUrl = new URL(url.href);
-  outputRootUrl.pathname =
-    segments.slice(0, outputIndex + 1).join("/") + "/";
+  outputRootUrl.pathname = segments.slice(0, outputIndex + 1).join("/") + "/";
 
   const baseUrl = new URL(
-    [...parts.slice(0, -1), htmlName]
-      .map(encodeURIComponent)
-      .join("/"),
-    outputRootUrl
+    [...parts.slice(0, -1), htmlName].map(encodeURIComponent).join("/"),
+    outputRootUrl,
   );
 
   let updated = 0;
@@ -608,23 +612,19 @@ async function regenerateChapter(oldPath, newPath) {
     updated++;
   }
 
-  for (const element of doc.querySelectorAll('link[href], script[src]')) {
+  for (const element of doc.querySelectorAll("link[href], script[src]")) {
     const attribute = element.hasAttribute("href") ? "href" : "src";
     const value = element.getAttribute(attribute);
 
     if (!value) continue;
 
-    element.setAttribute(
-      attribute,
-      new URL(value, baseUrl).href
-    );
+    element.setAttribute(attribute, new URL(value, baseUrl).href);
   }
 
   const destinationParent = newPath.split("/").slice(0, -1);
 
-  const indexName = destinationParent.length === 0
-    ? `${output.name}.html`
-    : "index.html";
+  const indexName =
+    destinationParent.length === 0 ? `${output.name}.html` : "index.html";
 
   const parentIndexUrl = encodeURIComponent(indexName);
 
@@ -633,7 +633,7 @@ async function regenerateChapter(oldPath, newPath) {
 
     script.textContent = script.textContent.replace(
       /const parentIndex = "[^"]*";/,
-      `const parentIndex = ${JSON.stringify(parentIndexUrl)};`
+      `const parentIndex = ${JSON.stringify(parentIndexUrl)};`,
     );
 
     break;
@@ -655,19 +655,19 @@ async function writeChapterHtml(result) {
 
   for (const part of result.newPath.split("/").slice(0, -1)) {
     directory = await directory.getDirectoryHandle(part, {
-      create: true
+      create: true,
     });
   }
 
   const file = await directory.getFileHandle(result.htmlName, {
-    create: true
+    create: true,
   });
 
   const writable = await file.createWritable();
 
   try {
     await writable.write(
-      "<!DOCTYPE html>\n" + result.doc.documentElement.outerHTML
+      "<!DOCTYPE html>\n" + result.doc.documentElement.outerHTML,
     );
 
     await writable.close();
@@ -753,7 +753,7 @@ async function relocateComicHtml(source, oldPath, newPath) {
   const segments = url.pathname.split("/");
 
   const outputIndex = segments.findIndex(
-    segment => decodeURIComponent(segment) === output.name
+    (segment) => decodeURIComponent(segment) === output.name,
   );
 
   if (outputIndex === -1) {
@@ -762,17 +762,14 @@ async function relocateComicHtml(source, oldPath, newPath) {
 
   const outputRootUrl = new URL(url.href);
 
-  outputRootUrl.pathname =
-    segments.slice(0, outputIndex + 1).join("/") + "/";
+  outputRootUrl.pathname = segments.slice(0, outputIndex + 1).join("/") + "/";
 
   const oldBase = new URL(
-    [...oldPath.split("/"), "index.html"]
-      .map(encodeURIComponent)
-      .join("/"),
-    outputRootUrl
+    [...oldPath.split("/"), "index.html"].map(encodeURIComponent).join("/"),
+    outputRootUrl,
   );
 
-  for (const element of doc.querySelectorAll('link[href], script[src]')) {
+  for (const element of doc.querySelectorAll("link[href], script[src]")) {
     const attribute = element.hasAttribute("href") ? "href" : "src";
     const value = element.getAttribute(attribute);
 
@@ -783,9 +780,10 @@ async function relocateComicHtml(source, oldPath, newPath) {
 
   const parent = newPath.split("/").slice(0, -1);
 
-  const parentIndex = parent.length === 0
-    ? `../${encodeURIComponent(output.name)}.html`
-    : "../index.html";
+  const parentIndex =
+    parent.length === 0
+      ? `../${encodeURIComponent(output.name)}.html`
+      : "../index.html";
 
   const back = doc.querySelector("#back a[href]");
 
@@ -800,15 +798,13 @@ async function relocateComicHtml(source, oldPath, newPath) {
   }
 
   const newFile = await newDir.getFileHandle("index.html", {
-    create: true
+    create: true,
   });
 
   const writable = await newFile.createWritable();
 
   try {
-    await writable.write(
-      "<!DOCTYPE html>\n" + doc.documentElement.outerHTML
-    );
+    await writable.write("<!DOCTYPE html>\n" + doc.documentElement.outerHTML);
     await writable.close();
   } catch (error) {
     await writable.abort().catch(() => {});
@@ -821,14 +817,11 @@ async function relocateComicHtml(source, oldPath, newPath) {
     await relocateComicHtml(
       child,
       `${oldPath}/${item.name}`,
-      `${newPath}/${item.name}`
+      `${newPath}/${item.name}`,
     );
   }
 
-  const indexResult = await regenerateIndex(
-    source,
-    newPath.split("/")
-  );
+  const indexResult = await regenerateIndex(source, newPath.split("/"));
 
   await writeIndexHtml(indexResult);
 }
@@ -850,7 +843,7 @@ function showMoveStatus(message) {
       background: "#333",
       color: "#fff",
       borderRadius: "8px",
-      boxShadow: "0 4px 12px #0003"
+      boxShadow: "0 4px 12px #0003",
     });
 
     document.body.appendChild(status);
@@ -872,14 +865,14 @@ async function moveComic(card) {
   const path = JSON.parse(card.dataset.itemPath);
   const parts = path.split("/");
 
-  if (parts.some(part => !part || part === "." || part === "..")) {
+  if (parts.some((part) => !part || part === "." || part === "..")) {
     throw new Error("無效的漫畫資料夾路徑");
   }
 
   const destination = await window.showDirectoryPicker({
     id: "comic-move-destination",
     mode: "readwrite",
-    startIn: root
+    startIn: root,
   });
 
   const destinationPath = await root.resolve(destination);
@@ -916,7 +909,7 @@ async function moveComic(card) {
     sourceParent = await sourceParent.getDirectoryHandle(part);
   }
 
-  const source = await sourceParent.getDirectoryHandle(name);
+  await sourceParent.getDirectoryHandle(name);
 
   // 不覆蓋既有資料夾或檔案
   for await (const [entryName] of destination.entries()) {
@@ -927,62 +920,69 @@ async function moveComic(card) {
 
   const targetPath = [...destinationPath, name].join("/");
 
-  if (!confirm(
-    `確定移動「${name}」嗎？\n\n` +
-    `來源：${path}\n` +
-    `目的地：${targetPath}`
-  )) {
+  if (
+    !confirm(
+      `確定移動「${name}」嗎？\n\n` +
+        `來源：${path}\n` +
+        `目的地：${targetPath}`,
+    )
+  ) {
     return;
   }
 
   showMoveStatus("搬移中…");
 
-  const target = await destination.getDirectoryHandle(name, {
-    create: true
+  const statusHandle = await getAuthorizedStatusHandle();
+  const requestId = crypto.randomUUID();
+
+  const sourceAbsolutePath = toWindowsPath(viewerPath, path);
+  const destinationAbsolutePath = toWindowsPath(viewerPath, ...destinationPath);
+
+  const params = new URLSearchParams({
+    source: sourceAbsolutePath,
+    destination: destinationAbsolutePath,
+    root: viewerPath,
+    request_id: requestId,
   });
 
-  console.time("1. 複製檔案");
-  // 複製失敗時保留來源
-  await copyFolder(source, target);
+  const waitPromise = waitForComicMove(requestId, statusHandle);
+  window.location.href = `comicviewer://move-folder?${params.toString()}`;
 
-  console.timeEnd("1. 複製檔案");
-
-  console.time("2. SHA-256 驗證");
-
-  const verified = await compareFolders(source, target);
-
-  console.timeEnd("2. SHA-256 驗證");
-
-  if (!verified) {
-    throw new Error("複製驗證失敗，來源資料夾已保留");
+  try {
+    await waitPromise;
+  } catch (error) {
+    throw new Error(`漫畫資料夾移動失敗：${error.message}`);
   }
 
-  console.time("3. 更新搬移後的 HTML");
+  console.time("1. 更新 HTML 與索引");
 
-  await relocateComicHtml(source, path, targetPath);
+  try {
+    // 原生移動完成後，重新取得目的地資料夾 Handle
+    const target = await destination.getDirectoryHandle(name);
 
-  const indexResult = await regenerateIndex(
-    destination,
-    destinationPath
-  );
+    // 更新搬移後的漫畫 HTML
+    await relocateComicHtml(target, path, targetPath);
 
-  await writeIndexHtml(indexResult);
+    // 更新目的地索引
+    const destinationIndex = await regenerateIndex(
+      destination,
+      destinationPath,
+    );
+    await writeIndexHtml(destinationIndex);
 
-  console.timeEnd("3. 更新搬移後的 HTML");
+    // 更新來源索引（來源資料夾已經移走）
+    const sourceIndex = await regenerateIndex(sourceParent, sourcePath);
+    await writeIndexHtml(sourceIndex);
 
-  console.time("7. 刪除來源");
+    // 同步所有相關目錄的搜尋索引
+    await syncMovedComicSearch(path, targetPath);
+  } catch (error) {
+    throw new Error(`資料夾已搬移，但索引更新失敗：${error.message}`);
+  }
 
-  // 完整驗證成功後才刪除來源
-  await sourceParent.removeEntry(name, { recursive: true });
-
-  const sourceIndex = await regenerateIndex(sourceParent, sourcePath);
-  await writeIndexHtml(sourceIndex);
-
-  console.timeEnd("7. 刪除來源");
+  console.timeEnd("1. 更新 HTML 與索引");
 
   card.remove();
-
-  await syncMovedComicSearch(path, targetPath);
 
   // 搜尋頁搬移成功後，重新顯示搜尋結果
   if (searchInput.value.trim()) {
@@ -990,6 +990,7 @@ async function moveComic(card) {
   }
 
   console.timeEnd("搬移總時間");
+
   showMoveStatus(`搬移成功：${name}`);
   setTimeout(hideMoveStatus, 3000);
 }
@@ -1002,7 +1003,7 @@ async function deleteComic(card) {
 
   if (
     parts.length === 0 ||
-    parts.some(part => !part || part === "." || part === "..")
+    parts.some((part) => !part || part === "." || part === "..")
   ) {
     throw new Error("無效的漫畫資料夾路徑");
   }
@@ -1031,9 +1032,7 @@ async function deleteComic(card) {
   cardTemplates.delete(path);
 
   // 同步移除搜尋資料，避免搜尋到已刪除的漫畫
-  const index = all.findIndex(item =>
-    item.path === path
-  );
+  const index = all.findIndex((item) => item.path === path);
 
   if (index !== -1) {
     all.splice(index, 1);
@@ -1043,10 +1042,10 @@ async function deleteComic(card) {
 }
 
 // 點擊其他區域時，關閉已開啟的卡片選單
-document.addEventListener("click", event => {
+document.addEventListener("click", (event) => {
   const clickedMenu = event.target.closest("#list details");
 
-  document.querySelectorAll("#list details").forEach(menu => {
+  document.querySelectorAll("#list details").forEach((menu) => {
     if (menu !== clickedMenu) {
       menu.open = false;
     }
@@ -1067,8 +1066,10 @@ document.addEventListener("click", event => {
   }
 });
 
-document.getElementById("list").addEventListener("click", async event => {
-  const button = event.target.closest('[data-action="delete"], [data-action="move"]');
+document.getElementById("list").addEventListener("click", async (event) => {
+  const button = event.target.closest(
+    '[data-action="delete"], [data-action="move"]',
+  );
 
   if (!button) return;
 
@@ -1089,8 +1090,12 @@ document.getElementById("list").addEventListener("click", async event => {
   } catch (error) {
     if (button.dataset.action === "move") {
       if (error.name !== "AbortError") {
-        showMoveStatus(`搬移失敗：${error.message}`);
-        setTimeout(hideMoveStatus, 3000);
+        const message = error.message.startsWith("資料夾已搬移")
+          ? error.message
+          : `搬移失敗：${error.message}`;
+
+        showMoveStatus(message);
+        setTimeout(hideMoveStatus, 5000);
       }
     } else if (error.name !== "AbortError") {
       alert(`刪除失敗：${error.message}`);

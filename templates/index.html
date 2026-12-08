@@ -1,271 +1,304 @@
-<!DOCTYPE html>
+<!doctype html>
 <html>
-<head>
-<meta charset="UTF-8">
-<title>{{TITLE}}</title>
-<link rel="stylesheet" href="{{TAILWIND_CSS}}">
+  <head>
+    <meta charset="UTF-8" />
+    <title>{{TITLE}}</title>
+    <link rel="stylesheet" href="{{TAILWIND_CSS}}" />
+  </head>
 
-</head>
-
-<body class="bg-black text-white font-sans">
-
+  <body class="bg-black text-white font-sans">
     {{BACK_BUTTON}}
 
-<h1 id="page-title" class="mx-auto mt-1 mb-1 max-w-[60%] bg-black px-6 py-2 text-center text-[28px] font-semibold text-white break-words">
-  {{TITLE}}
-</h1>
+    <h1
+      id="page-title"
+      class="mx-auto mt-1 mb-1 max-w-[60%] bg-black px-6 py-2 text-center text-[28px] font-semibold text-white break-words"
+    >
+      {{TITLE}}
+    </h1>
 
-<div id="home" class="hidden fixed top-5 left-5 z-[200]">
-  <a
-    href="#"
-    onclick="goHome()"
-    class="block py-[50px] px-[50px] bg-black text-white rounded-lg text-[20px] opacity-40 no-underline"
-  >🏠</a>
-</div>
+    <div id="home" class="hidden fixed top-5 left-5 z-[200]">
+      <a
+        href="#"
+        onclick="goHome()"
+        class="block py-[50px] px-[50px] bg-black text-white rounded-lg text-[20px] opacity-40 no-underline"
+        >🏠</a
+      >
+    </div>
 
-<div class="relative mx-auto mb-5 flex h-[34px] w-full items-center justify-center">
+    <div
+      class="relative mx-auto mb-5 flex h-[34px] w-full items-center justify-center"
+    >
+      <input
+        id="search"
+        class="h-[34px] w-[280px] box-border rounded-md border border-[#444] bg-white px-3 py-2 text-[14px] text-black"
+        placeholder="搜尋資料夾"
+      />
 
-  <input
-    id="search"
-    class="h-[34px] w-[280px] box-border rounded-md border border-[#444] bg-white px-3 py-2 text-[14px] text-black"
-    placeholder="搜尋資料夾"
-  >
+      <div
+        class="absolute left-[calc(50%+165px)] flex items-center"
+        style="gap: 8px"
+      >
+        <button
+          id="reading-history-button"
+          class="h-[34px] box-border rounded-md border border-[#444] bg-[#222] px-3 py-2 text-[14px] leading-4 text-white cursor-pointer"
+        >
+          閱讀紀錄
+        </button>
+      </div>
+    </div>
 
-  <div class="absolute left-[calc(50%+165px)] flex items-center" style="gap: 8px;">
+    <div
+      id="reading-history-panel"
+      class="absolute top-[150px] left-[calc(50%+165px)] w-[300px] h-[523px] p-3 bg-[#222] text-white rounded-lg z-[1001] opacity-100 transition-opacity duration-200 overflow-y-auto"
+      style="display: none"
+    ></div>
+
+    <div
+      id="suggestions"
+      class="mx-auto w-[280px] max-h-[150px] overflow-y-auto bg-[#222] text-white rounded-[6px] absolute left-1/2 -translate-x-1/2 z-[500] text-[14px]"
+      style="display: none"
+    ></div>
+
+    <ul
+      id="list"
+      class="list-none p-0 grid grid-cols-5 gap-5 my-5 mx-auto w-fit"
+    >
+      {{ITEMS}}
+    </ul>
 
     <button
-      id="reading-history-button"
-      class="h-[34px] box-border rounded-md border border-[#444] bg-[#222] px-3 py-2 text-[14px] leading-4 text-white cursor-pointer"
-    >閱讀紀錄</button>
-  </div>
-</div>
+      id="toTop"
+      class="fixed bottom-5 right-5 w-30 h-30 bg-[#111] text-[#524d5e] border-none rounded-[12px] text-[28px] hover:bg-[rgba(255,255,255,0.3)] hover:text-[rgba(0,0,0,0.35)] hover:cursor-pointer"
+      onclick="window.scrollTo({ top: 0, behavior: 'smooth' })"
+    >
+      ↑
+    </button>
 
-<div
-  id="reading-history-panel"
-  class="absolute top-[150px] left-[calc(50%+165px)] w-[300px] h-[523px] p-3 bg-[#222] text-white rounded-lg z-[1001] opacity-100 transition-opacity duration-200 overflow-y-auto"
-  style="display: none;"
-></div>
+    <script>
+        const SCROLL_POSITION_KEY = `comicScrollPosition:${location.pathname}`;
 
-<div
-  id="suggestions"
-  class="mx-auto w-[280px] max-h-[150px] overflow-y-auto bg-[#222] text-white rounded-[6px] absolute left-1/2 -translate-x-1/2 z-[500] text-[14px]"
-  style="display: none;"
-></div>
+        history.scrollRestoration = "manual";
 
-<ul id="list" class="list-none p-0 grid grid-cols-5 gap-5 my-5 mx-auto w-fit">
-{{ITEMS}}
-</ul>
+        window.addEventListener("pagehide", () => {
+          sessionStorage.setItem(
+            SCROLL_POSITION_KEY,
+            window.scrollY.toString()
+          );
+        });
 
-<button
-  id="toTop"
-  class="fixed bottom-5 right-5 w-30 h-30 bg-[#111] text-[#524d5e] border-none rounded-[12px] text-[28px] hover:bg-[rgba(255,255,255,0.3)] hover:text-[rgba(0,0,0,0.35)] hover:cursor-pointer"
-  onclick="window.scrollTo({top:0,behavior:'smooth'})"
->↑</button>
+        window.addEventListener("pageshow", () => {
+          const savedPosition = sessionStorage.getItem(SCROLL_POSITION_KEY);
 
-<script>
-document.addEventListener('click', event => {
-    const link = event.target.closest('a[href]');
-    if (link && !link.closest('#back')) {
-        sessionStorage.setItem('comic_previous_page', location.href);
-    }
-});
+          if (savedPosition === null) return;
 
-document.addEventListener('click', event => {
-    const back = event.target.closest('#back a');
-    if (!back) return;
+          requestAnimationFrame(() => {
+            window.scrollTo(0, Number(savedPosition));
+          });
+        });
 
-    const previous = sessionStorage.getItem('comic_previous_page');
+      document.addEventListener('click', event => {
+          const link = event.target.closest('a[href]');
+          if (link && !link.closest('#back')) {
+              sessionStorage.setItem('comic_previous_page', location.href);
+          }
+      });
 
-    if (previous === back.href) {
-        event.preventDefault();
-        history.back();
-    }
-});
+      document.addEventListener('click', event => {
+          const back = event.target.closest('#back a');
+          if (!back) return;
 
-const all = "{{ALL_ITEMS}}";
-const HOME_PAGE = "{{HOME_PAGE}}";
-const viewerPath = {{VIEWER_PATH}};
-const READING_HISTORY_KEY = `readingHistory:${viewerPath}`;
-const DISPLAY_MODE_KEY = "displayMode";
+          const previous = sessionStorage.getItem('comic_previous_page');
 
-const searchInput = document.getElementById('search');
-const suggestionBox = document.getElementById('suggestions');
-const readingHistoryButton = document.getElementById("reading-history-button");
-const readingHistoryPanel = document.getElementById("reading-history-panel");
+          if (previous === back.href) {
+              event.preventDefault();
+              history.back();
+          }
+      });
 
-readingHistoryButton.addEventListener("click", () => {
-  const isVisible = readingHistoryPanel.style.display === "block";
+      const all = "{{ALL_ITEMS}}";
+      const HOME_PAGE = "{{HOME_PAGE}}";
+      const viewerPath = {{VIEWER_PATH}};
+      const READING_HISTORY_KEY = `readingHistory:${viewerPath}`;
+      const DISPLAY_MODE_KEY = "displayMode";
 
-  if (isVisible) {
-    readingHistoryPanel.style.display = "none";
-    return;
-  }
+      const searchInput = document.getElementById('search');
+      const suggestionBox = document.getElementById('suggestions');
+      const readingHistoryButton = document.getElementById("reading-history-button");
+      const readingHistoryPanel = document.getElementById("reading-history-panel");
 
-  const history = JSON.parse(
-    localStorage.getItem(READING_HISTORY_KEY) || "[]"
-  );
+      readingHistoryButton.addEventListener("click", () => {
+        const isVisible = readingHistoryPanel.style.display === "block";
 
-  readingHistoryPanel.innerHTML = history.length
-    ? history.map((item, index) => `
-          <div
-            class="reading-history-item flex justify-between items-center p-[10px] border border-[#555] rounded-md mb-2"
-            data-index="${index}"
-          >
-            <div>
-              <span class="reading-history-title hover:underline hover:opacity-70 cursor-pointer">${item.comicTitle}</span>
-              ${item.isSeries
-                ? `<span class="reading-history-chapter inline-block ml-2 py-[3px] px-2 bg-[#444] rounded-[5px] cursor-pointer hover:underline hover:opacity-70">第 ${item.title} 話</span>`
-                : ""}
-            </div>
-            <button class="reading-history-delete hover:opacity-70">×</button>
-          </div>
-      `).join("")
-    : "目前沒有閱讀紀錄";
+        if (isVisible) {
+          readingHistoryPanel.style.display = "none";
+          return;
+        }
 
-  document.querySelectorAll(".reading-history-item").forEach((item) => {
-    const index = Number(item.dataset.index);
-    const record = history[index];
+        const history = JSON.parse(
+          localStorage.getItem(READING_HISTORY_KEY) || "[]"
+        );
 
-    const title = item.querySelector(".reading-history-title");
-    const chapter = item.querySelector(".reading-history-chapter");
-    const deleteButton = item.querySelector(".reading-history-delete");
+        readingHistoryPanel.innerHTML = history.length
+          ? history.map((item, index) => `
+                <div
+                  class="reading-history-item flex justify-between items-center p-[10px] border border-[#555] rounded-md mb-2"
+                  data-index="${index}"
+                >
+                  <div>
+                    <span class="reading-history-title hover:underline hover:opacity-70 cursor-pointer">${item.comicTitle}</span>
+                    ${item.isSeries
+                      ? `<span class="reading-history-chapter inline-block ml-2 py-[3px] px-2 bg-[#444] rounded-[5px] cursor-pointer hover:underline hover:opacity-70">第 ${item.title} 話</span>`
+                      : ""}
+                  </div>
+                  <button class="reading-history-delete hover:opacity-70">×</button>
+                </div>
+            `).join("")
+          : "目前沒有閱讀紀錄";
 
-    deleteButton.addEventListener("click", (event) => {
-      event.stopPropagation();
+        document.querySelectorAll(".reading-history-item").forEach((item) => {
+          const index = Number(item.dataset.index);
+          const record = history[index];
 
-      history.splice(index, 1);
+          const title = item.querySelector(".reading-history-title");
+          const chapter = item.querySelector(".reading-history-chapter");
+          const deleteButton = item.querySelector(".reading-history-delete");
 
-      localStorage.setItem(
-        READING_HISTORY_KEY,
-        JSON.stringify(history)
+          deleteButton.addEventListener("click", (event) => {
+            event.stopPropagation();
+
+            history.splice(index, 1);
+
+            localStorage.setItem(
+              READING_HISTORY_KEY,
+              JSON.stringify(history)
+            );
+
+            item.remove();
+          });
+
+          title.addEventListener("click", () => {
+            if (record.isSeries) {
+              location.href = record.parentIndex;
+            } else {
+              location.href = record.url;
+            }
+          });
+
+          if (chapter) {
+            chapter.addEventListener("click", () => {
+              location.href = `${record.url}?page=${record.page}`;
+            });
+          }
+        });
+
+        readingHistoryPanel.style.display = "block";
+      });
+
+      let readingHistoryHideTimer;
+
+      readingHistoryPanel.addEventListener("mouseleave", () => {
+        readingHistoryHideTimer = setTimeout(() => {
+          readingHistoryPanel.style.display = "none";
+        }, 1000);
+      });
+
+      readingHistoryPanel.addEventListener("mouseenter", () => {
+        clearTimeout(readingHistoryHideTimer);
+      });
+
+      function updateSuggestions() {
+          const val = searchInput.value.toLowerCase();
+
+          if(!val) {
+              suggestionBox.style.display = 'none';
+              return;
+          }
+
+          const matches = all.filter(i => i.name.toLowerCase().includes(val));
+
+          suggestionBox.innerHTML = '';
+
+          matches.forEach(m => {
+              const div = document.createElement('div');
+              div.className = 'py-[6px] px-[10px] cursor-pointer hover:bg-[#444]';
+
+              div.textContent = m.name;
+
+              div.onclick = () => {
+                  searchInput.value = m.name;
+                  search();
+                  suggestionBox.style.display = 'none';
+              };
+
+              suggestionBox.appendChild(div);
+          });
+
+          suggestionBox.style.display = matches.length ? 'block' : 'none';
+      }
+
+      const cardTemplates = new Map(
+        [...document.querySelectorAll('#list > li[data-item-path]')]
+          .map(card => [
+            JSON.parse(card.dataset.itemPath),
+            card.cloneNode(true)
+          ])
       );
 
-      item.remove();
-    });
+      function search() {
+          const v = searchInput.value.toLowerCase();
 
-    title.addEventListener("click", () => {
-      if (record.isSeries) {
-        location.href = record.parentIndex;
-      } else {
-        location.href = record.url;
+          document.getElementById('page-title').textContent = `搜尋：${searchInput.value}`;
+
+          sessionStorage.setItem('last_search', v);
+
+          const ul = document.getElementById('list');
+
+          ul.innerHTML = '';
+
+          document.getElementById('home').style.display = 'block';
+
+          const r = all.filter(i => i.name.toLowerCase().includes(v));
+
+          if(!r.length) {
+              ul.innerHTML = '<li>找不到資料</li>';
+              return;
+          }
+
+          r.forEach(i => {
+            const card = cardTemplates.get(i.path);
+
+            if (card) {
+              ul.appendChild(card.cloneNode(true));
+            } else {
+              ul.appendChild(renderItem(i, i.path, i.link, i.thumb));
+            }
+          });
       }
-    });
 
-    if (chapter) {
-      chapter.addEventListener("click", () => {
-        location.href = `${record.url}?page=${record.page}`;
+      searchInput.addEventListener('input', updateSuggestions);
+
+      searchInput.addEventListener('keydown', e => {
+          if(e.key === 'Enter') {
+              search();
+              suggestionBox.style.display = 'none';
+          }
       });
-    }
-  });
 
-  readingHistoryPanel.style.display = "block";
-});
-
-let readingHistoryHideTimer;
-
-readingHistoryPanel.addEventListener("mouseleave", () => {
-  readingHistoryHideTimer = setTimeout(() => {
-    readingHistoryPanel.style.display = "none";
-  }, 1000);
-});
-
-readingHistoryPanel.addEventListener("mouseenter", () => {
-  clearTimeout(readingHistoryHideTimer);
-});
-
-function updateSuggestions() {
-    const val = searchInput.value.toLowerCase();
-
-    if(!val) {
-        suggestionBox.style.display = 'none';
-        return;
-    }
-
-    const matches = all.filter(i => i.name.toLowerCase().includes(val));
-
-    suggestionBox.innerHTML = '';
-
-    matches.forEach(m => {
-        const div = document.createElement('div');
-        div.className = 'py-[6px] px-[10px] cursor-pointer hover:bg-[#444]';
-
-        div.textContent = m.name;
-
-        div.onclick = () => {
-            searchInput.value = m.name;
-            search();
-            suggestionBox.style.display = 'none';
-        };
-
-        suggestionBox.appendChild(div);
-    });
-
-    suggestionBox.style.display = matches.length ? 'block' : 'none';
-}
-
-const cardTemplates = new Map(
-  [...document.querySelectorAll('#list > li[data-item-path]')]
-    .map(card => [
-      JSON.parse(card.dataset.itemPath),
-      card.cloneNode(true)
-    ])
-);
-
-function search() {
-    const v = searchInput.value.toLowerCase();
-
-    document.getElementById('page-title').textContent = `搜尋：${searchInput.value}`;
-
-    sessionStorage.setItem('last_search', v);
-
-    const ul = document.getElementById('list');
-
-    ul.innerHTML = '';
-
-    document.getElementById('home').style.display = 'block';
-
-    const r = all.filter(i => i.name.toLowerCase().includes(v));
-
-    if(!r.length) {
-        ul.innerHTML = '<li>找不到資料</li>';
-        return;
-    }
-
-    r.forEach(i => {
-      const card = cardTemplates.get(i.path);
-
-      if (card) {
-        ul.appendChild(card.cloneNode(true));
-      } else {
-        ul.appendChild(renderItem(i, i.path, i.link, i.thumb));
+      function goHome() {
+          sessionStorage.removeItem('last_search');
+          location.href = HOME_PAGE;
       }
-    });
-}
 
-searchInput.addEventListener('input', updateSuggestions);
+      window.addEventListener('DOMContentLoaded', () => {
+          const last = sessionStorage.getItem('last_search');
 
-searchInput.addEventListener('keydown', e => {
-    if(e.key === 'Enter') {
-        search();
-        suggestionBox.style.display = 'none';
-    }
-});
+          if(last) {
+              searchInput.value = last;
+              search();
+          }
+      });
+    </script>
 
-function goHome() {
-    sessionStorage.removeItem('last_search');
-    location.href = HOME_PAGE;
-}
-
-window.addEventListener('DOMContentLoaded', () => {
-    const last = sessionStorage.getItem('last_search');
-
-    if(last) {
-        searchInput.value = last;
-        search();
-    }
-});
-</script>
-
-<script src="{{FILE_MANAGEMENT_JS}}"></script>
-</body>
+    <script src="{{FILE_MANAGEMENT_JS}}"></script>
+  </body>
 </html>

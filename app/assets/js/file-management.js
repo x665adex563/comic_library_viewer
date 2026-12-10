@@ -205,8 +205,9 @@ async function getStatusHandle() {
 
 async function getAuthorizedStatusHandle() {
   const handle = await getProjectRootHandle();
+  const outputRoot = await handle.getDirectoryHandle("_comic_viewer_output");
 
-  return handle.getFileHandle("_comic_move_status.json");
+  return outputRoot.getFileHandle("_comic_move_status.json");
 }
 
 async function readMoveStatus(handle) {

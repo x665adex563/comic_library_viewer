@@ -77,6 +77,15 @@ async function validateOutputFolder(handle) {
 
 let projectRootHandle = null;
 
+async function isProjectRoot(handle) {
+  try {
+    await handle.getDirectoryHandle("_comic_viewer_output");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function getProjectRootHandle(forceSelect = false) {
   if (projectRootHandle && !forceSelect) {
     const permission = await projectRootHandle.queryPermission({
@@ -88,7 +97,7 @@ async function getProjectRootHandle(forceSelect = false) {
 
   let handle = await getStatusHandle();
 
-  if (!forceSelect && handle?.name === "comic_library_viewer") {
+  if (!forceSelect && handle && (await isProjectRoot(handle))) {
     let permission = await handle.queryPermission({
       mode: "readwrite",
     });
@@ -107,8 +116,8 @@ async function getProjectRootHandle(forceSelect = false) {
 
   alert(
     forceSelect
-      ? "請重新選擇專案的根目錄：comic_library_viewer"
-      : "請選擇專案的根目錄：comic_library_viewer",
+      ? "請重新選擇專案根目錄（需包含 _comic_viewer_output 資料夾）"
+      : "請選擇專案根目錄（需包含 _comic_viewer_output 資料夾）",
   );
 
   handle = await window.showDirectoryPicker({
@@ -117,8 +126,8 @@ async function getProjectRootHandle(forceSelect = false) {
     ...(handle ? { startIn: handle } : {}),
   });
 
-  if (handle.name !== "comic_library_viewer") {
-    throw new Error("請選擇正確的專案根目錄：comic_library_viewer");
+  if (!(await isProjectRoot(handle))) {
+    throw new Error("選擇的資料夾不是正確的專案根目錄");
   }
 
   await saveStatusHandle(handle);

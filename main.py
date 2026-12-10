@@ -17,7 +17,20 @@ from core.scanner import (
     get_changed_directories,
 )
 
+
 def main():
+    # 接收 Windows comicviewer:// 通訊協定
+    uri = next(
+        (arg for arg in sys.argv[1:] if arg.lower().startswith("comicviewer://")),
+        None,
+    )
+
+    if uri:
+        from protocol_handler import handle_command
+
+        handle_command(uri)
+        return
+
     force = "--force" in sys.argv
     root = Tk()
     root.withdraw()
@@ -40,10 +53,7 @@ def main():
 
     start = time.perf_counter()
 
-
-    directory_snapshot_path = os.path.join(
-        viewer, ".directory_snapshot.json"
-    )
+    directory_snapshot_path = os.path.join(viewer, ".directory_snapshot.json")
 
     t = time.perf_counter()
     current_directories = scan_directory_times(folder)
@@ -83,8 +93,7 @@ def main():
         print(f"[效能] 檔案掃描：{time.perf_counter() - t:.2f} 秒")
 
         added, modified, deleted = compare_snapshots(
-            previous_snapshot,
-            current_snapshot
+            previous_snapshot, current_snapshot
         )
 
         if force or added or modified or deleted or not os.path.isfile(index_path):
@@ -94,8 +103,12 @@ def main():
 
             print("重新產生 HTML...")
 
-            changed_chapters = None if force else get_changed_chapters(
-                folder, previous_snapshot or {}, current_snapshot
+            changed_chapters = (
+                None
+                if force
+                else get_changed_chapters(
+                    folder, previous_snapshot or {}, current_snapshot
+                )
             )
 
             changed_directories = {
@@ -133,6 +146,7 @@ def main():
     webbrowser.open(index_path)
 
     print(f"總執行時間：{time.perf_counter() - start:.2f} 秒")
+
 
 if __name__ == "__main__":
     main()

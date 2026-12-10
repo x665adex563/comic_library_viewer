@@ -222,7 +222,7 @@ async function waitForComicMove(requestId, handle) {
 
     if (status.request_id === requestId) {
       if (status.status === "success") {
-        return;
+        return status;
       }
 
       if (status.status === "error") {
@@ -274,6 +274,18 @@ async function scanDirectory(folder) {
     });
 
   return [...folders.sort(sort), ...images.sort(sort)];
+}
+
+async function scanFolders(folder) {
+  const folders = [];
+
+  for await (const [name, entry] of folder.entries()) {
+    if (entry.kind === "directory") {
+      folders.push(name);
+    }
+  }
+
+  return folders;
 }
 
 function toFileUrl(path) {
@@ -404,7 +416,27 @@ async function writeIndexHtml(result) {
 }
 
 async function syncMovedComicSearch(oldPath, newPath) {
+  const totalStart = performance.now();
+  const timings = {
+    getOutput: 0,
+    prepareData: 0,
+    updateCurrentSearch: 0,
+    buildDirectories: 0,
+    getDirectory: 0,
+    readFile: 0,
+    parseHtml: 0,
+    extractSearchData: 0,
+    updateSearchData: 0,
+    serializeHtml: 0,
+    writeFile: 0,
+  };
+
+  let stageStart = performance.now();
+
   const output = await getOutputFolderHandle();
+  timings.getOutput = performance.now() - stageStart;
+
+  stageStart = performance.now();
 
   const outputUrl = new URL(location.href);
   const segments = outputUrl.pathname.split("/");
@@ -449,12 +481,19 @@ async function syncMovedComicSearch(oldPath, newPath) {
   }
 
   const movedItem = updateItems([originalItem])[0];
+  timings.prepareData = performance.now() - stageStart;
 
   // 同步目前頁面的搜尋資料
+  stageStart = performance.now();
+
   const updated = updateItems(all);
   all.splice(0, all.length, ...updated);
 
+  timings.updateCurrentSearch = performance.now() - stageStart;
+
   // 同步各層目錄 HTML 中的搜尋資料
+  stageStart = performance.now();
+
   const directories = new Set([""]);
 
   for (const path of [oldPath, newPath]) {
@@ -465,19 +504,52 @@ async function syncMovedComicSearch(oldPath, newPath) {
     }
   }
 
+  timings.buildDirectories = performance.now() - stageStart;
+
+  const directoryTimings = [];
+  const writeJobs = [];
+
   for (const path of directories) {
+    const directoryTiming = {
+      path: path || "(root)",
+      getDirectory: 0,
+      readFile: 0,
+      parseHtml: 0,
+      extractSearchData: 0,
+      updateSearchData: 0,
+      serializeHtml: 0,
+      writeFile: 0,
+    };
+
+    stageStart = performance.now();
+
     let directory = output;
 
     for (const part of path.split("/").filter(Boolean)) {
       directory = await directory.getDirectoryHandle(part);
     }
 
+    directoryTiming.getDirectory = performance.now() - stageStart;
+    timings.getDirectory += directoryTiming.getDirectory;
+
     const htmlName = path ? "index.html" : `${output.name}.html`;
+
+    stageStart = performance.now();
 
     const file = await directory.getFileHandle(htmlName);
     const content = await (await file.getFile()).text();
 
+    directoryTiming.readFile = performance.now() - stageStart;
+    timings.readFile += directoryTiming.readFile;
+
+    stageStart = performance.now();
+
     const doc = new DOMParser().parseFromString(content, "text/html");
+
+    directoryTiming.parseHtml = performance.now() - stageStart;
+    timings.parseHtml += directoryTiming.parseHtml;
+
+    stageStart = performance.now();
 
     const script = [...doc.querySelectorAll("script")].find((element) =>
       element.textContent.includes("const all = "),
@@ -495,6 +567,11 @@ async function syncMovedComicSearch(oldPath, newPath) {
 
     const items = JSON.parse(match[1]);
 
+    directoryTiming.extractSearchData = performance.now() - stageStart;
+    timings.extractSearchData += directoryTiming.extractSearchData;
+
+    stageStart = performance.now();
+
     // 移除舊路徑與重複的新路徑紀錄
     const updatedItems = updateItems(items).filter(
       (item) => item.path !== newPath,
@@ -508,19 +585,65 @@ async function syncMovedComicSearch(oldPath, newPath) {
       () => `const all = ${JSON.stringify(updatedItems)};`,
     );
 
-    const writable = await file.createWritable();
+    directoryTiming.updateSearchData = performance.now() - stageStart;
+    timings.updateSearchData += directoryTiming.updateSearchData;
 
-    try {
-      await writable.write("<!DOCTYPE html>\n" + doc.documentElement.outerHTML);
-      await writable.close();
-    } catch (error) {
-      await writable.abort().catch(() => {});
-      throw error;
-    }
+    stageStart = performance.now();
+
+    const html = "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
+
+    directoryTiming.serializeHtml = performance.now() - stageStart;
+    timings.serializeHtml += directoryTiming.serializeHtml;
+
+    writeJobs.push({
+      file,
+      html,
+      directoryTiming,
+    });
+
+    directoryTimings.push(directoryTiming);
   }
+  // 同時寫入所有更新後的 HTML
+  await Promise.all(
+    writeJobs.map(async ({ file, html, directoryTiming }) => {
+      let writeStart = performance.now();
 
+      const writable = await file.createWritable();
+      const createWritableTime = performance.now() - writeStart;
+
+      try {
+        writeStart = performance.now();
+        await writable.write(html);
+        const writeTime = performance.now() - writeStart;
+
+        writeStart = performance.now();
+        await writable.close();
+        const closeTime = performance.now() - writeStart;
+
+        directoryTiming.writeFile = createWritableTime + writeTime + closeTime;
+
+        timings.writeFile += directoryTiming.writeFile;
+
+        console.log(`搜尋索引寫入 ${directoryTiming.path}：`, {
+          createWritable: createWritableTime.toFixed(2),
+          write: writeTime.toFixed(2),
+          close: closeTime.toFixed(2),
+        });
+      } catch (error) {
+        await writable.abort().catch(() => {});
+        throw error;
+      }
+    }),
+  );
   // 舊卡片樣板已不適用，交由搜尋函式重新建立
   cardTemplates.delete(oldPath);
+
+  console.log("搜尋索引各目錄耗時 (ms)：", directoryTimings);
+  console.log("搜尋索引階段耗時 (ms)：", timings);
+  console.log(
+    "搜尋索引函式總耗時 (ms)：",
+    (performance.now() - totalStart).toFixed(2),
+  );
 }
 
 async function regenerateChapter(oldPath, newPath) {
@@ -694,8 +817,8 @@ async function relocateComicHtml(source, oldPath, newPath) {
   try {
     const output = await getOutputFolderHandle();
 
-    stage = "掃描搬移後的漫畫資料夾";
-    const items = await scanDirectory(source);
+    stage = "掃描搬移後的子資料夾";
+    const folders = await scanFolders(source);
 
     let containsImages = false;
 
@@ -795,13 +918,13 @@ async function relocateComicHtml(source, oldPath, newPath) {
       throw error;
     }
 
-    for (const item of items) {
-      const child = await source.getDirectoryHandle(item.name);
+    for (const name of folders) {
+      const child = await source.getDirectoryHandle(name);
 
       await relocateComicHtml(
         child,
-        `${oldPath}/${item.name}`,
-        `${newPath}/${item.name}`,
+        `${oldPath}/${name}`,
+        `${newPath}/${name}`,
       );
     }
 
@@ -850,151 +973,165 @@ function hideMoveStatus() {
 }
 
 async function moveComic(card) {
-  console.time("搬移總時間");
+  const moveTimer = "搬移總時間";
+  console.time(moveTimer);
 
-  const root = await ensureFolderPermissions();
-  const statusHandle = await getAuthorizedStatusHandle();
+  try {
+    const root = await ensureFolderPermissions();
+    const statusHandle = await getAuthorizedStatusHandle();
 
-  const path = JSON.parse(card.dataset.itemPath);
-  const parts = path.split("/");
+    const path = JSON.parse(card.dataset.itemPath);
+    const parts = path.split("/");
 
-  if (parts.some((part) => !part || part === "." || part === "..")) {
-    throw new Error("無效的漫畫資料夾路徑");
-  }
-
-  const destination = await window.showDirectoryPicker({
-    id: "comic-move-destination",
-    mode: "readwrite",
-    startIn: root,
-  });
-
-  const destinationPath = await root.resolve(destination);
-
-  if (destinationPath === null) {
-    alert("目的地不在目前漫畫庫內，已取消移動。");
-    return;
-  }
-
-  const sourcePath = parts.slice(0, -1);
-
-  const isInsideSource =
-    destinationPath.length >= parts.length &&
-    parts.every((part, index) => destinationPath[index] === part);
-
-  if (isInsideSource) {
-    alert("不能將漫畫移動到自己的資料夾或子資料夾。");
-    return;
-  }
-
-  if (
-    destinationPath.length === sourcePath.length &&
-    destinationPath.every((part, index) => part === sourcePath[index])
-  ) {
-    alert("來源與目的地相同，不需要移動。");
-    return;
-  }
-
-  const name = parts.at(-1);
-
-  let sourceParent = root;
-
-  for (const part of sourcePath) {
-    sourceParent = await sourceParent.getDirectoryHandle(part);
-  }
-
-  await sourceParent.getDirectoryHandle(name);
-
-  // 不覆蓋既有資料夾或檔案
-  for await (const [entryName] of destination.entries()) {
-    if (entryName === name) {
-      throw new Error(`目的地已存在「${name}」，已取消移動`);
+    if (parts.some((part) => !part || part === "." || part === "..")) {
+      throw new Error("無效的漫畫資料夾路徑");
     }
-  }
 
-  const targetPath = [...destinationPath, name].join("/");
+    const destination = await window.showDirectoryPicker({
+      id: "comic-move-destination",
+      mode: "readwrite",
+      startIn: root,
+    });
 
-  if (
-    !confirm(
-      `確定移動「${name}」嗎？\n\n` +
-        `來源：${path}\n` +
-        `目的地：${targetPath}`,
-    )
-  ) {
-    return;
-  }
+    const destinationPath = await root.resolve(destination);
 
-  showMoveStatus("搬移中…");
+    if (destinationPath === null) {
+      alert("目的地不在目前漫畫庫內，已取消移動。");
+      return;
+    }
 
-  const requestId = crypto.randomUUID();
+    const sourcePath = parts.slice(0, -1);
 
-  const sourceAbsolutePath = toWindowsPath(viewerPath, path);
-  const destinationAbsolutePath = toWindowsPath(viewerPath, ...destinationPath);
+    const isInsideSource =
+      destinationPath.length >= parts.length &&
+      parts.every((part, index) => destinationPath[index] === part);
 
-  const params = new URLSearchParams({
-    source: sourceAbsolutePath,
-    destination: destinationAbsolutePath,
-    root: viewerPath,
-    request_id: requestId,
-  });
+    if (isInsideSource) {
+      alert("不能將漫畫移動到自己的資料夾或子資料夾。");
+      return;
+    }
 
-  const waitPromise = waitForComicMove(requestId, statusHandle);
-  window.location.href = `comicviewer://move-folder?${params.toString()}`;
+    if (
+      destinationPath.length === sourcePath.length &&
+      destinationPath.every((part, index) => part === sourcePath[index])
+    ) {
+      alert("來源與目的地相同，不需要移動。");
+      return;
+    }
 
-  try {
-    await waitPromise;
-  } catch (error) {
-    throw new Error(`漫畫資料夾移動失敗：${error.message}`);
-  }
+    const name = parts.at(-1);
 
-  console.time("1. 更新 HTML 與索引");
+    let sourceParent = root;
 
-  let stage = "取得搬移後的漫畫資料夾";
+    for (const part of sourcePath) {
+      sourceParent = await sourceParent.getDirectoryHandle(part);
+    }
 
-  try {
-    const target = await destination.getDirectoryHandle(name);
+    await sourceParent.getDirectoryHandle(name);
 
-    stage = "更新搬移後的漫畫 HTML";
-    await relocateComicHtml(target, path, targetPath);
+    // 不覆蓋既有資料夾或檔案
+    for await (const [entryName] of destination.entries()) {
+      if (entryName === name) {
+        throw new Error(`目的地已存在「${name}」，已取消移動`);
+      }
+    }
 
-    stage = "重新產生目的地索引";
-    const destinationIndex = await regenerateIndex(
-      destination,
-      destinationPath,
+    const targetPath = [...destinationPath, name].join("/");
+
+    if (
+      !confirm(
+        `確定移動「${name}」嗎？\n\n` +
+          `來源：${path}\n` +
+          `目的地：${targetPath}`,
+      )
+    ) {
+      return;
+    }
+
+    showMoveStatus("搬移中…");
+
+    const requestId = crypto.randomUUID();
+
+    const sourceAbsolutePath = toWindowsPath(viewerPath, path);
+    const destinationAbsolutePath = toWindowsPath(
+      viewerPath,
+      ...destinationPath,
     );
 
-    stage = "寫入目的地索引";
-    await writeIndexHtml(destinationIndex);
+    const params = new URLSearchParams({
+      source: sourceAbsolutePath,
+      destination: destinationAbsolutePath,
+      root: viewerPath,
+      request_id: requestId,
+    });
 
-    stage = "重新產生來源索引";
-    const sourceIndex = await regenerateIndex(sourceParent, sourcePath);
+    console.time("2. 外部程式啟動與等待");
 
-    stage = "寫入來源索引";
-    await writeIndexHtml(sourceIndex);
+    const waitPromise = waitForComicMove(requestId, statusHandle);
+    window.location.href = `comicviewer://move-folder?${params.toString()}`;
 
-    stage = "同步相關目錄的搜尋索引";
-    await syncMovedComicSearch(path, targetPath);
-  } catch (error) {
-    console.error("失敗階段：", stage);
-    console.error("錯誤名稱：", error.name);
-    console.error("錯誤訊息：", error.message);
-    console.error("錯誤物件：", error);
+    let moveResult;
 
-    throw new Error(`資料夾已搬移，但${stage}失敗：${error.message}`);
+    try {
+      moveResult = await waitPromise;
+    } catch (error) {
+      throw new Error(`漫畫資料夾移動失敗：${error.message}`);
+    }
+
+    console.timeEnd("2. 外部程式啟動與等待");
+
+    console.log(
+      "Python shutil.move 實際耗時：",
+      moveResult.elapsed_seconds?.toFixed(3),
+      "秒",
+    );
+
+    console.time("1. 更新 HTML 與索引");
+
+    let stage = "取得搬移後的漫畫資料夾";
+
+    try {
+      // 原生移動完成後，重新取得目的地資料夾 Handle
+      const target = await destination.getDirectoryHandle(name);
+
+      console.time("3. 更新漫畫 HTML");
+      await relocateComicHtml(target, path, targetPath);
+      console.timeEnd("3. 更新漫畫 HTML");
+
+      console.time("4. 更新目的地索引");
+      const destinationIndex = await regenerateIndex(
+        destination,
+        destinationPath,
+      );
+      await writeIndexHtml(destinationIndex);
+      console.timeEnd("4. 更新目的地索引");
+
+      console.time("5. 更新來源索引");
+      const sourceIndex = await regenerateIndex(sourceParent, sourcePath);
+      await writeIndexHtml(sourceIndex);
+      console.timeEnd("5. 更新來源索引");
+
+      console.time("6. 同步搜尋索引");
+      await syncMovedComicSearch(path, targetPath);
+      console.timeEnd("6. 同步搜尋索引");
+    } catch (error) {
+      throw new Error(`資料夾已搬移，但索引更新失敗：${error.message}`);
+    }
+
+    console.timeEnd("1. 更新 HTML 與索引");
+
+    card.remove();
+
+    // 搜尋頁搬移成功後，重新顯示搜尋結果
+    if (searchInput.value.trim()) {
+      search();
+    }
+
+    showMoveStatus(`搬移成功：${name}`);
+    setTimeout(hideMoveStatus, 3000);
+  } finally {
+    console.timeEnd(moveTimer);
   }
-
-  console.timeEnd("1. 更新 HTML 與索引");
-
-  card.remove();
-
-  // 搜尋頁搬移成功後，重新顯示搜尋結果
-  if (searchInput.value.trim()) {
-    search();
-  }
-
-  console.timeEnd("搬移總時間");
-
-  showMoveStatus(`搬移成功：${name}`);
-  setTimeout(hideMoveStatus, 3000);
 }
 
 async function deleteComic(card) {

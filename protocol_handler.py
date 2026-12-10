@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from urllib.parse import parse_qs, urlparse
 
 STATUS_FILE = os.path.join(
@@ -10,11 +11,12 @@ STATUS_FILE = os.path.join(
 )
 
 
-def write_status(request_id, status, message=""):
+def write_status(request_id, status, message="", elapsed_seconds=None):
     data = {
         "request_id": request_id,
         "status": status,
         "message": message,
+        "elapsed_seconds": elapsed_seconds,
     }
 
     temp_file = STATUS_FILE + ".tmp"
@@ -86,8 +88,17 @@ def handle_command(uri):
         if not source or not destination or not root:
             raise ValueError("缺少必要的路徑參數")
 
+        move_started = time.perf_counter()
+
         move_folder(source, destination, root)
-        write_status(request_id, "success")
+
+        move_seconds = time.perf_counter() - move_started
+
+        write_status(
+            request_id,
+            "success",
+            elapsed_seconds=move_seconds,
+        )
 
     except Exception as error:
         write_status(request_id, "error", str(error))

@@ -67,96 +67,87 @@ async function getLibraryHandle() {
 }
 
 async function validateOutputFolder(handle) {
-  const name = viewerPath
-    .replace(/[\\/]+$/, "")
-    .split(/[\\/]/)
-    .pop();
-
   try {
     await handle.getFileHandle(".snapshot.json");
-    await handle.getFileHandle(`${name}.html`);
+    await handle.getFileHandle(`${handle.name}.html`);
   } catch {
-    throw new Error(`請選擇正確的 HTML 輸出資料夾：${name}`);
+    throw new Error("HTML 輸出資料夾驗證失敗");
   }
 }
 
-let outputFolderHandle = null;
+let projectRootHandle = null;
 
-async function getOutputFolderHandle() {
-  if (outputFolderHandle) {
-    const permission = await outputFolderHandle.queryPermission({
+async function getProjectRootHandle(forceSelect = false) {
+  if (projectRootHandle && !forceSelect) {
+    const permission = await projectRootHandle.queryPermission({
       mode: "readwrite",
     });
 
-    if (permission === "granted") {
-      await validateOutputFolder(outputFolderHandle);
-      return outputFolderHandle;
-    }
+    if (permission === "granted") return projectRootHandle;
   }
 
-  const db = await new Promise((resolve, reject) => {
-    const request = indexedDB.open("comic-viewer", 1);
+  let handle = await getStatusHandle();
 
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-
-  const savedHandle = await new Promise((resolve, reject) => {
-    const tx = db.transaction("settings", "readonly");
-    const request = tx.objectStore("settings").get(`output:${viewerPath}`);
-
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-
-  if (savedHandle) {
-    let permission = await savedHandle.queryPermission({
+  if (!forceSelect && handle?.name === "comic_library_viewer") {
+    let permission = await handle.queryPermission({
       mode: "readwrite",
     });
 
     if (permission !== "granted") {
-      permission = await savedHandle.requestPermission({
+      permission = await handle.requestPermission({
         mode: "readwrite",
       });
     }
 
     if (permission === "granted") {
-      try {
-        await validateOutputFolder(savedHandle);
-
-        db.close();
-        outputFolderHandle = savedHandle;
-        return savedHandle;
-      } catch {
-        // 已儲存的資料夾無效，改由使用者重新選擇
-      }
+      projectRootHandle = handle;
+      return handle;
     }
   }
 
-  const handle = await window.showDirectoryPicker({
-    id: "comic-viewer-output",
+  alert(
+    forceSelect
+      ? "請重新選擇專案的根目錄：comic_library_viewer"
+      : "請選擇專案的根目錄：comic_library_viewer",
+  );
+
+  handle = await window.showDirectoryPicker({
+    id: "comic-viewer",
     mode: "readwrite",
-    ...(savedHandle ? { startIn: savedHandle } : {}),
+    ...(handle ? { startIn: handle } : {}),
   });
 
-  await validateOutputFolder(handle);
+  if (handle.name !== "comic_library_viewer") {
+    throw new Error("請選擇正確的專案根目錄：comic_library_viewer");
+  }
 
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction("settings", "readwrite");
-    tx.objectStore("settings").put(handle, `output:${viewerPath}`);
+  await saveStatusHandle(handle);
+  projectRootHandle = handle;
 
-    tx.oncomplete = resolve;
-    tx.onerror = () => reject(tx.error);
-  });
-
-  db.close();
-  outputFolderHandle = handle;
   return handle;
+}
+
+async function getOutputFolderHandle() {
+  const root = await getProjectRootHandle();
+  const outputRoot = await root.getDirectoryHandle("_comic_viewer_output");
+
+  const libraryName = viewerPath
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop();
+
+  const output = await outputRoot.getDirectoryHandle(libraryName);
+
+  await validateOutputFolder(output);
+
+  return output;
 }
 
 async function ensureFolderPermissions() {
   const root = await getLibraryHandle();
+  await getProjectRootHandle();
   await getOutputFolderHandle();
+
   return root;
 }
 
@@ -213,25 +204,7 @@ async function getStatusHandle() {
 }
 
 async function getAuthorizedStatusHandle() {
-  let handle = await getStatusHandle();
-
-  let permission = handle
-    ? await handle.queryPermission({ mode: "read" })
-    : "prompt";
-
-  if (permission !== "granted") {
-    handle = await window.showDirectoryPicker({
-      id: "comic-viewer",
-      mode: "read",
-      ...(handle ? { startIn: handle } : {}),
-    });
-
-    if (handle.name !== "comic_library_viewer") {
-      throw new Error("請選擇 comic_library_viewer 專案根目錄");
-    }
-
-    await saveStatusHandle(handle);
-  }
+  const handle = await getProjectRootHandle();
 
   return handle.getFileHandle("_comic_move_status.json");
 }
@@ -716,114 +689,133 @@ function renderItem(item, path, link, thumb) {
 }
 
 async function relocateComicHtml(source, oldPath, newPath) {
-  const output = await getOutputFolderHandle();
-  const items = await scanDirectory(source);
-
-  let containsImages = false;
-
-  for await (const [name, entry] of source.entries()) {
-    if (entry.kind === "file" && /\.(jpg|jpeg|png|webp)$/i.test(name)) {
-      containsImages = true;
-      break;
-    }
-  }
-
-  if (containsImages) {
-    const chapter = await regenerateChapter(oldPath, newPath);
-
-    if (chapter.updated === 0) {
-      throw new Error(`閱讀頁未更新圖片：${oldPath}`);
-    }
-
-    await writeChapterHtml(chapter);
-    return;
-  }
-
-  let oldDir = output;
-
-  for (const part of oldPath.split("/")) {
-    oldDir = await oldDir.getDirectoryHandle(part);
-  }
-
-  const oldFile = await oldDir.getFileHandle("index.html");
-  const content = await (await oldFile.getFile()).text();
-  const doc = new DOMParser().parseFromString(content, "text/html");
-
-  const url = new URL(location.href);
-  const segments = url.pathname.split("/");
-
-  const outputIndex = segments.findIndex(
-    (segment) => decodeURIComponent(segment) === output.name,
-  );
-
-  if (outputIndex === -1) {
-    throw new Error("無法定位 HTML 輸出根目錄");
-  }
-
-  const outputRootUrl = new URL(url.href);
-
-  outputRootUrl.pathname = segments.slice(0, outputIndex + 1).join("/") + "/";
-
-  const oldBase = new URL(
-    [...oldPath.split("/"), "index.html"].map(encodeURIComponent).join("/"),
-    outputRootUrl,
-  );
-
-  for (const element of doc.querySelectorAll("link[href], script[src]")) {
-    const attribute = element.hasAttribute("href") ? "href" : "src";
-    const value = element.getAttribute(attribute);
-
-    if (value) {
-      element.setAttribute(attribute, new URL(value, oldBase).href);
-    }
-  }
-
-  const parent = newPath.split("/").slice(0, -1);
-
-  const parentIndex =
-    parent.length === 0
-      ? `../${encodeURIComponent(output.name)}.html`
-      : "../index.html";
-
-  const back = doc.querySelector("#back a[href]");
-
-  if (back) {
-    back.setAttribute("href", parentIndex);
-  }
-
-  let newDir = output;
-
-  for (const part of newPath.split("/")) {
-    newDir = await newDir.getDirectoryHandle(part, { create: true });
-  }
-
-  const newFile = await newDir.getFileHandle("index.html", {
-    create: true,
-  });
-
-  const writable = await newFile.createWritable();
+  let stage = "取得 HTML 輸出資料夾";
 
   try {
-    await writable.write("<!DOCTYPE html>\n" + doc.documentElement.outerHTML);
-    await writable.close();
+    const output = await getOutputFolderHandle();
+
+    stage = "掃描搬移後的漫畫資料夾";
+    const items = await scanDirectory(source);
+
+    let containsImages = false;
+
+    for await (const [name, entry] of source.entries()) {
+      if (entry.kind === "file" && /\.(jpg|jpeg|png|webp)$/i.test(name)) {
+        containsImages = true;
+        break;
+      }
+    }
+
+    if (containsImages) {
+      stage = "重新產生漫畫閱讀 HTML";
+      const chapter = await regenerateChapter(oldPath, newPath);
+
+      if (chapter.updated === 0) {
+        throw new Error(`閱讀頁未更新圖片：${oldPath}`);
+      }
+
+      stage = "寫入漫畫閱讀 HTML";
+      await writeChapterHtml(chapter);
+      return;
+    }
+
+    stage = "取得原本的漫畫索引目錄";
+    let oldDir = output;
+
+    for (const part of oldPath.split("/")) {
+      oldDir = await oldDir.getDirectoryHandle(part);
+    }
+
+    stage = "讀取原本的 index.html";
+    const oldFile = await oldDir.getFileHandle("index.html");
+    const content = await (await oldFile.getFile()).text();
+    const doc = new DOMParser().parseFromString(content, "text/html");
+
+    stage = "更新搬移後的索引 HTML";
+
+    const url = new URL(location.href);
+    const segments = url.pathname.split("/");
+
+    const outputIndex = segments.findIndex(
+      (segment) => decodeURIComponent(segment) === output.name,
+    );
+
+    if (outputIndex === -1) {
+      throw new Error("無法定位 HTML 輸出根目錄");
+    }
+
+    const outputRootUrl = new URL(url.href);
+
+    outputRootUrl.pathname = segments.slice(0, outputIndex + 1).join("/") + "/";
+
+    const oldBase = new URL(
+      [...oldPath.split("/"), "index.html"].map(encodeURIComponent).join("/"),
+      outputRootUrl,
+    );
+
+    for (const element of doc.querySelectorAll("link[href], script[src]")) {
+      const attribute = element.hasAttribute("href") ? "href" : "src";
+      const value = element.getAttribute(attribute);
+
+      if (value) {
+        element.setAttribute(attribute, new URL(value, oldBase).href);
+      }
+    }
+
+    const parent = newPath.split("/").slice(0, -1);
+
+    const parentIndex =
+      parent.length === 0
+        ? `../${encodeURIComponent(output.name)}.html`
+        : "../index.html";
+
+    const back = doc.querySelector("#back a[href]");
+
+    if (back) {
+      back.setAttribute("href", parentIndex);
+    }
+
+    let newDir = output;
+
+    for (const part of newPath.split("/")) {
+      newDir = await newDir.getDirectoryHandle(part, { create: true });
+    }
+
+    const newFile = await newDir.getFileHandle("index.html", {
+      create: true,
+    });
+
+    const writable = await newFile.createWritable();
+
+    try {
+      await writable.write("<!DOCTYPE html>\n" + doc.documentElement.outerHTML);
+      await writable.close();
+    } catch (error) {
+      await writable.abort().catch(() => {});
+      throw error;
+    }
+
+    for (const item of items) {
+      const child = await source.getDirectoryHandle(item.name);
+
+      await relocateComicHtml(
+        child,
+        `${oldPath}/${item.name}`,
+        `${newPath}/${item.name}`,
+      );
+    }
+
+    const indexResult = await regenerateIndex(source, newPath.split("/"));
+
+    await writeIndexHtml(indexResult);
   } catch (error) {
-    await writable.abort().catch(() => {});
+    console.error("relocateComicHtml 失敗階段：", stage);
+    console.error("oldPath：", oldPath);
+    console.error("newPath：", newPath);
+    console.error("錯誤：", error);
+
     throw error;
   }
-
-  for (const item of items) {
-    const child = await source.getDirectoryHandle(item.name);
-
-    await relocateComicHtml(
-      child,
-      `${oldPath}/${item.name}`,
-      `${newPath}/${item.name}`,
-    );
-  }
-
-  const indexResult = await regenerateIndex(source, newPath.split("/"));
-
-  await writeIndexHtml(indexResult);
 }
 
 function showMoveStatus(message) {
@@ -861,6 +853,7 @@ async function moveComic(card) {
   console.time("搬移總時間");
 
   const root = await ensureFolderPermissions();
+  const statusHandle = await getAuthorizedStatusHandle();
 
   const path = JSON.parse(card.dataset.itemPath);
   const parts = path.split("/");
@@ -932,7 +925,6 @@ async function moveComic(card) {
 
   showMoveStatus("搬移中…");
 
-  const statusHandle = await getAuthorizedStatusHandle();
   const requestId = crypto.randomUUID();
 
   const sourceAbsolutePath = toWindowsPath(viewerPath, path);
@@ -956,28 +948,38 @@ async function moveComic(card) {
 
   console.time("1. 更新 HTML 與索引");
 
+  let stage = "取得搬移後的漫畫資料夾";
+
   try {
-    // 原生移動完成後，重新取得目的地資料夾 Handle
     const target = await destination.getDirectoryHandle(name);
 
-    // 更新搬移後的漫畫 HTML
+    stage = "更新搬移後的漫畫 HTML";
     await relocateComicHtml(target, path, targetPath);
 
-    // 更新目的地索引
+    stage = "重新產生目的地索引";
     const destinationIndex = await regenerateIndex(
       destination,
       destinationPath,
     );
+
+    stage = "寫入目的地索引";
     await writeIndexHtml(destinationIndex);
 
-    // 更新來源索引（來源資料夾已經移走）
+    stage = "重新產生來源索引";
     const sourceIndex = await regenerateIndex(sourceParent, sourcePath);
+
+    stage = "寫入來源索引";
     await writeIndexHtml(sourceIndex);
 
-    // 同步所有相關目錄的搜尋索引
+    stage = "同步相關目錄的搜尋索引";
     await syncMovedComicSearch(path, targetPath);
   } catch (error) {
-    throw new Error(`資料夾已搬移，但索引更新失敗：${error.message}`);
+    console.error("失敗階段：", stage);
+    console.error("錯誤名稱：", error.name);
+    console.error("錯誤訊息：", error.message);
+    console.error("錯誤物件：", error);
+
+    throw new Error(`資料夾已搬移，但${stage}失敗：${error.message}`);
   }
 
   console.timeEnd("1. 更新 HTML 與索引");

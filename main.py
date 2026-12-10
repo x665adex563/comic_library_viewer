@@ -6,6 +6,9 @@ import time
 import sys
 from tkinter import Tk, filedialog
 
+APP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app")
+sys.path.insert(0, APP_DIR)
+
 from viewer import generate_index_html
 from core.paths import OUTPUT_ROOT
 from core.scanner import (

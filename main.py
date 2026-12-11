@@ -4,6 +4,9 @@ import os
 import webbrowser
 import time
 import sys
+import shutil
+import subprocess
+import winreg
 from tkinter import Tk, filedialog
 
 APP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app")
@@ -21,7 +24,51 @@ from core.scanner import (
 )
 
 
+def register_protocol():
+    """更新 Windows comicviewer:// 通訊協定註冊。"""
+    project_dir = os.path.dirname(os.path.abspath(__file__))
+    handler = os.path.join(project_dir, "app", "protocol_handler.py")
+
+    if not os.path.isfile(handler):
+        raise FileNotFoundError(f"找不到通訊協定處理程式：{handler}")
+
+    pyw = shutil.which("pyw.exe")
+
+    if not pyw:
+        pythonw = os.path.join(
+            os.path.dirname(sys.executable),
+            "pythonw.exe",
+        )
+        if os.path.isfile(pythonw):
+            pyw = pythonw
+        else:
+            raise FileNotFoundError("找不到 pyw.exe 或 pythonw.exe")
+
+    command = subprocess.list2cmdline([pyw, handler, "%1"])
+
+    protocol_key = r"Software\Classes\comicviewer"
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, protocol_key) as key:
+        winreg.SetValueEx(key, None, 0, winreg.REG_SZ, "URL:Comic Viewer Protocol")
+        winreg.SetValueEx(key, "URL Protocol", 0, winreg.REG_SZ, "")
+
+    command_key = protocol_key + r"\shell\open\command"
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, command_key) as key:
+        winreg.SetValueEx(key, None, 0, winreg.REG_SZ, command)
+
+    print("comicviewer:// 通訊協定註冊完成")
+    print(f"處理程式：{handler}")
+
+
 def main():
+    # 每次啟動時更新 Windows 通訊協定註冊
+    if sys.platform == "win32":
+        try:
+            register_protocol()
+        except Exception as error:
+            print(f"[警告] 通訊協定註冊失敗：{error}")
+
     # 接收 Windows comicviewer:// 通訊協定
     uri = next(
         (arg for arg in sys.argv[1:] if arg.lower().startswith("comicviewer://")),

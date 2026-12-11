@@ -1,10 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from PyInstaller.building.datastruct import Tree
+
+
 a = Analysis(
     ['main.py'],
     pathex=['app'],
     binaries=[],
-    datas=[],
+    datas=(
+        Tree('app/assets', prefix='app/assets')
+        + Tree('app/templates', prefix='app/templates')
+    ),
     hiddenimports=['protocol_handler'],
     hookspath=[],
     hooksconfig={},

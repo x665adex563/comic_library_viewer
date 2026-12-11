@@ -2,3 +2,4 @@ _comic_viewer_output/
 __pycache__/
 node_modules/
 _comic_move_status.json
+/build/

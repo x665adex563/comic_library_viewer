@@ -4,10 +4,22 @@ from urllib.parse import quote
 
 if getattr(sys, "frozen", False):
     PROJECT_DIR = os.path.dirname(os.path.abspath(sys.executable))
-    SCRIPT_DIR = os.path.join(PROJECT_DIR, "app")
 else:
-    SCRIPT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+
+    while True:
+        if os.path.isfile(os.path.join(current_dir, "main.py")):
+            PROJECT_DIR = current_dir
+            break
+
+        parent_dir = os.path.dirname(current_dir)
+
+        if parent_dir == current_dir:
+            raise FileNotFoundError("找不到 main.py，無法確認專案根目錄")
+
+        current_dir = parent_dir
+
+SCRIPT_DIR = os.path.join(PROJECT_DIR, "app")
 
 OUTPUT_ROOT = os.path.join(PROJECT_DIR, "_comic_viewer_output")
 os.makedirs(OUTPUT_ROOT, exist_ok=True)

@@ -4,11 +4,9 @@ import shutil
 import sys
 import time
 from urllib.parse import parse_qs, urlparse
+from core.paths import OUTPUT_ROOT
 
-STATUS_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    "_comic_move_status.json",
-)
+STATUS_FILE = os.path.join(OUTPUT_ROOT, "_comic_move_status.json")
 
 
 def write_status(request_id, status, message="", elapsed_seconds=None):

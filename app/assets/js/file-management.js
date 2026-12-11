@@ -78,37 +78,33 @@ async function validateOutputFolder(handle) {
 let projectRootHandle = null;
 
 async function getProjectRootHandle(forceSelect = false) {
-  if (projectRootHandle && !forceSelect) {
-    const permission = await projectRootHandle.queryPermission({
-      mode: "readwrite",
-    });
+  let handle = null;
 
-    if (permission === "granted") return projectRootHandle;
-  }
+  if (!forceSelect) {
+    handle = projectRootHandle || (await getStatusHandle());
 
-  let handle = await getStatusHandle();
-
-  if (!forceSelect && handle?.name === "comic_library_viewer") {
-    let permission = await handle.queryPermission({
-      mode: "readwrite",
-    });
-
-    if (permission !== "granted") {
-      permission = await handle.requestPermission({
+    if (handle) {
+      let permission = await handle.queryPermission({
         mode: "readwrite",
       });
-    }
 
-    if (permission === "granted") {
-      projectRootHandle = handle;
-      return handle;
+      if (permission !== "granted") {
+        permission = await handle.requestPermission({
+          mode: "readwrite",
+        });
+      }
+
+      if (permission === "granted") {
+        projectRootHandle = handle;
+        return handle;
+      }
     }
   }
 
   alert(
     forceSelect
-      ? "請重新選擇專案的根目錄：comic_library_viewer"
-      : "請選擇專案的根目錄：comic_library_viewer",
+      ? "請重新選擇專案根目錄"
+      : "無法取得專案根目錄權限，請重新選擇資料夾",
   );
 
   handle = await window.showDirectoryPicker({
@@ -116,10 +112,6 @@ async function getProjectRootHandle(forceSelect = false) {
     mode: "readwrite",
     ...(handle ? { startIn: handle } : {}),
   });
-
-  if (handle.name !== "comic_library_viewer") {
-    throw new Error("請選擇正確的專案根目錄：comic_library_viewer");
-  }
 
   await saveStatusHandle(handle);
   projectRootHandle = handle;
@@ -205,8 +197,9 @@ async function getStatusHandle() {
 
 async function getAuthorizedStatusHandle() {
   const handle = await getProjectRootHandle();
+  const outputRoot = await handle.getDirectoryHandle("_comic_viewer_output");
 
-  return handle.getFileHandle("_comic_move_status.json");
+  return outputRoot.getFileHandle("_comic_move_status.json");
 }
 
 async function readMoveStatus(handle) {

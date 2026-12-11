@@ -23,7 +23,7 @@ if (Test-Path $exe) {
 else {
     # 開發版：維持原本 Python 啟動方式
     $pythonw = (Get-Command pyw.exe -ErrorAction Stop).Source
-    $script = Join-Path $PSScriptRoot "protocol_handler.py"
+    $script = Join-Path $PSScriptRoot "app\protocol_handler.py"
     $command = '"{0}" "{1}" "%1"' -f $pythonw, $script
 }
 

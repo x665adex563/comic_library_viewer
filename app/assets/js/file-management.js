@@ -77,47 +77,34 @@ async function validateOutputFolder(handle) {
 
 let projectRootHandle = null;
 
-async function isProjectRoot(handle) {
-  try {
-    await handle.getDirectoryHandle("_comic_viewer_output");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function getProjectRootHandle(forceSelect = false) {
-  if (projectRootHandle && !forceSelect) {
-    const permission = await projectRootHandle.queryPermission({
-      mode: "readwrite",
-    });
+  let handle = null;
 
-    if (permission === "granted") return projectRootHandle;
-  }
+  if (!forceSelect) {
+    handle = projectRootHandle || (await getStatusHandle());
 
-  let handle = await getStatusHandle();
-
-  if (!forceSelect && handle && (await isProjectRoot(handle))) {
-    let permission = await handle.queryPermission({
-      mode: "readwrite",
-    });
-
-    if (permission !== "granted") {
-      permission = await handle.requestPermission({
+    if (handle) {
+      let permission = await handle.queryPermission({
         mode: "readwrite",
       });
-    }
 
-    if (permission === "granted") {
-      projectRootHandle = handle;
-      return handle;
+      if (permission !== "granted") {
+        permission = await handle.requestPermission({
+          mode: "readwrite",
+        });
+      }
+
+      if (permission === "granted") {
+        projectRootHandle = handle;
+        return handle;
+      }
     }
   }
 
   alert(
     forceSelect
-      ? "請重新選擇專案根目錄（需包含 _comic_viewer_output 資料夾）"
-      : "請選擇專案根目錄（需包含 _comic_viewer_output 資料夾）",
+      ? "請重新選擇專案根目錄"
+      : "無法取得專案根目錄權限，請重新選擇資料夾",
   );
 
   handle = await window.showDirectoryPicker({
@@ -125,10 +112,6 @@ async function getProjectRootHandle(forceSelect = false) {
     mode: "readwrite",
     ...(handle ? { startIn: handle } : {}),
   });
-
-  if (!(await isProjectRoot(handle))) {
-    throw new Error("選擇的資料夾不是正確的專案根目錄");
-  }
 
   await saveStatusHandle(handle);
   projectRootHandle = handle;

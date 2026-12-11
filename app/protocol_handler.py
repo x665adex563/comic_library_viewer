@@ -1,28 +1,8 @@
-import json
 import os
 import shutil
 import sys
-import time
 from urllib.parse import parse_qs, urlparse
 from core.paths import OUTPUT_ROOT
-
-STATUS_FILE = os.path.join(OUTPUT_ROOT, "_comic_move_status.json")
-
-
-def write_status(request_id, status, message="", elapsed_seconds=None):
-    data = {
-        "request_id": request_id,
-        "status": status,
-        "message": message,
-        "elapsed_seconds": elapsed_seconds,
-    }
-
-    temp_file = STATUS_FILE + ".tmp"
-
-    with open(temp_file, "w", encoding="utf-8") as file:
-        json.dump(data, file, ensure_ascii=False)
-
-    os.replace(temp_file, STATUS_FILE)
 
 
 def is_inside_root(path, root):
@@ -74,32 +54,14 @@ def handle_command(uri):
 
     params = parse_qs(parsed.query)
 
-    request_id = params.get("request_id", [""])[0]
     source = params.get("source", [""])[0]
     destination = params.get("destination", [""])[0]
     root = params.get("root", [""])[0]
 
-    if not request_id:
-        return
+    if not source or not destination or not root:
+        raise ValueError("缺少必要的路徑參數")
 
-    try:
-        if not source or not destination or not root:
-            raise ValueError("缺少必要的路徑參數")
-
-        move_started = time.perf_counter()
-
-        move_folder(source, destination, root)
-
-        move_seconds = time.perf_counter() - move_started
-
-        write_status(
-            request_id,
-            "success",
-            elapsed_seconds=move_seconds,
-        )
-
-    except Exception as error:
-        write_status(request_id, "error", str(error))
+    move_folder(source, destination, root)
 
 
 if __name__ == "__main__":

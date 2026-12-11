@@ -77,34 +77,47 @@ async function validateOutputFolder(handle) {
 
 let projectRootHandle = null;
 
+async function isProjectRoot(handle) {
+  try {
+    await handle.getDirectoryHandle("_comic_viewer_output");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function getProjectRootHandle(forceSelect = false) {
-  let handle = null;
+  if (projectRootHandle && !forceSelect) {
+    const permission = await projectRootHandle.queryPermission({
+      mode: "readwrite",
+    });
 
-  if (!forceSelect) {
-    handle = projectRootHandle || (await getStatusHandle());
+    if (permission === "granted") return projectRootHandle;
+  }
 
-    if (handle) {
-      let permission = await handle.queryPermission({
+  let handle = await getStatusHandle();
+
+  if (!forceSelect && handle?.name === projectName) {
+    let permission = await handle.queryPermission({
+      mode: "readwrite",
+    });
+
+    if (permission !== "granted") {
+      permission = await handle.requestPermission({
         mode: "readwrite",
       });
+    }
 
-      if (permission !== "granted") {
-        permission = await handle.requestPermission({
-          mode: "readwrite",
-        });
-      }
-
-      if (permission === "granted") {
-        projectRootHandle = handle;
-        return handle;
-      }
+    if (permission === "granted" && (await isProjectRoot(handle))) {
+      projectRootHandle = handle;
+      return handle;
     }
   }
 
   alert(
     forceSelect
-      ? "請重新選擇專案根目錄"
-      : "無法取得專案根目錄權限，請重新選擇資料夾",
+      ? `請重新選擇專案根目錄：${projectName}`
+      : `請選擇專案根目錄：${projectName}`,
   );
 
   handle = await window.showDirectoryPicker({
@@ -112,6 +125,14 @@ async function getProjectRootHandle(forceSelect = false) {
     mode: "readwrite",
     ...(handle ? { startIn: handle } : {}),
   });
+
+  if (handle.name !== projectName) {
+    throw new Error(`請選擇正確的專案根目錄：${projectName}`);
+  }
+
+  if (!(await isProjectRoot(handle))) {
+    throw new Error("選擇的資料夾缺少 _comic_viewer_output");
+  }
 
   await saveStatusHandle(handle);
   projectRootHandle = handle;
@@ -195,36 +216,36 @@ async function getStatusHandle() {
   });
 }
 
-async function getAuthorizedStatusHandle() {
-  const handle = await getProjectRootHandle();
-  const outputRoot = await handle.getDirectoryHandle("_comic_viewer_output");
+async function waitForComicMove(sourceParent, destination, name) {
+  const timeout = 10 * 60 * 1000;
+  const startedAt = Date.now();
 
-  return outputRoot.getFileHandle("_comic_move_status.json");
-}
+  while (Date.now() - startedAt < timeout) {
+    let sourceExists = true;
+    let destinationExists = true;
 
-async function readMoveStatus(handle) {
-  const file = await handle.getFile();
-  const content = await file.text();
+    try {
+      await sourceParent.getDirectoryHandle(name);
+    } catch (error) {
+      if (error.name !== "NotFoundError") throw error;
+      sourceExists = false;
+    }
 
-  return JSON.parse(content);
-}
+    try {
+      await destination.getDirectoryHandle(name);
+    } catch (error) {
+      if (error.name !== "NotFoundError") throw error;
+      destinationExists = false;
+    }
 
-async function waitForComicMove(requestId, handle) {
-  while (true) {
-    const status = await readMoveStatus(handle);
-
-    if (status.request_id === requestId) {
-      if (status.status === "success") {
-        return status;
-      }
-
-      if (status.status === "error") {
-        throw new Error(status.message || "漫畫移動失敗");
-      }
+    if (!sourceExists && destinationExists) {
+      return;
     }
 
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
+
+  throw new Error("等待搬移逾時，請確認 EXE 是否成功執行");
 }
 
 async function scanDirectory(folder) {
@@ -665,11 +686,15 @@ async function regenerateChapter(oldPath, newPath) {
 
   const oldPrefix = toFileUrl(`${viewerPath}/${oldPath}/`);
   const newPrefix = toFileUrl(`${viewerPath}/${newPath}/`);
+
+  // 定位實際的 HTML 輸出根目錄
   const url = new URL(location.href);
   const segments = url.pathname.split("/");
 
   const outputIndex = segments.findIndex(
-    (segment) => decodeURIComponent(segment) === output.name,
+    (segment, index) =>
+      decodeURIComponent(segment) === "_comic_viewer_output" &&
+      decodeURIComponent(segments[index + 1] || "") === output.name,
   );
 
   if (outputIndex === -1) {
@@ -677,8 +702,9 @@ async function regenerateChapter(oldPath, newPath) {
   }
 
   const outputRootUrl = new URL(url.href);
-  outputRootUrl.pathname = segments.slice(0, outputIndex + 1).join("/") + "/";
+  outputRootUrl.pathname = segments.slice(0, outputIndex + 2).join("/") + "/";
 
+  // 以原始閱讀 HTML 的位置作為相對路徑基準
   const baseUrl = new URL(
     [...parts.slice(0, -1), htmlName].map(encodeURIComponent).join("/"),
     outputRootUrl,
@@ -691,7 +717,10 @@ async function regenerateChapter(oldPath, newPath) {
     const absoluteUrl = new URL(src, baseUrl).href;
 
     const oldPathDecoded = decodeURI(oldPrefix);
-    const absoluteDecoded = decodeURI(absoluteUrl);
+    const absoluteDecoded = decodeURI(absoluteUrl).replace(
+      /^file:\/\/\/([a-z])%3A\//i,
+      "file:///$1:/",
+    );
 
     if (!absoluteDecoded.startsWith(oldPathDecoded)) continue;
 
@@ -971,7 +1000,6 @@ async function moveComic(card) {
 
   try {
     const root = await ensureFolderPermissions();
-    const statusHandle = await getAuthorizedStatusHandle();
 
     const path = JSON.parse(card.dataset.itemPath);
     const parts = path.split("/");
@@ -1043,8 +1071,6 @@ async function moveComic(card) {
 
     showMoveStatus("搬移中…");
 
-    const requestId = crypto.randomUUID();
-
     const sourceAbsolutePath = toWindowsPath(viewerPath, path);
     const destinationAbsolutePath = toWindowsPath(
       viewerPath,
@@ -1055,29 +1081,21 @@ async function moveComic(card) {
       source: sourceAbsolutePath,
       destination: destinationAbsolutePath,
       root: viewerPath,
-      request_id: requestId,
     });
 
     console.time("2. 外部程式啟動與等待");
 
-    const waitPromise = waitForComicMove(requestId, statusHandle);
+    const waitPromise = waitForComicMove(sourceParent, destination, name);
+
     window.location.href = `comicviewer://move-folder?${params.toString()}`;
 
-    let moveResult;
-
     try {
-      moveResult = await waitPromise;
+      await waitPromise;
     } catch (error) {
       throw new Error(`漫畫資料夾移動失敗：${error.message}`);
     }
 
     console.timeEnd("2. 外部程式啟動與等待");
-
-    console.log(
-      "Python shutil.move 實際耗時：",
-      moveResult.elapsed_seconds?.toFixed(3),
-      "秒",
-    );
 
     console.time("1. 更新 HTML 與索引");
 

@@ -62,8 +62,8 @@ def register_protocol():
 
 
 def main():
-    # 每次啟動時更新 Windows 通訊協定註冊
-    if sys.platform == "win32":
+    # 開發版啟動時更新 Windows 通訊協定註冊
+    if sys.platform == "win32" and not getattr(sys, "frozen", False):
         try:
             register_protocol()
         except Exception as error:

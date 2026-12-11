@@ -19,6 +19,8 @@ else:
 
         current_dir = parent_dir
 
+PROJECT_NAME = os.path.basename(PROJECT_DIR)
+
 if getattr(sys, "frozen", False):
     SCRIPT_DIR = os.path.join(sys._MEIPASS, "app")
 else:

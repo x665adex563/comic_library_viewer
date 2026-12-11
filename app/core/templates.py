@@ -2,27 +2,29 @@ import json
 import os
 import html
 
-from core.paths import SCRIPT_DIR
+from core.paths import SCRIPT_DIR, PROJECT_NAME
 
 TEMPLATE_DIR = os.path.join(SCRIPT_DIR, "templates")
 INDEX_TEMPLATE_PATH = os.path.join(TEMPLATE_DIR, "index.html")
 CHAPTER_TEMPLATE_PATH = os.path.join(TEMPLATE_DIR, "chapter.html")
 ITEM_TEMPLATE_PATH = os.path.join(TEMPLATE_DIR, "item.html")
-FILE_MANAGEMENT_TEMPLATE_PATH = os.path.join(
-    TEMPLATE_DIR, "file-management.html"
-)
+FILE_MANAGEMENT_TEMPLATE_PATH = os.path.join(TEMPLATE_DIR, "file-management.html")
+
 
 def load_index_template():
     with open(INDEX_TEMPLATE_PATH, "r", encoding="utf-8") as f:
         return f.read()
 
+
 def load_chapter_template():
     with open(CHAPTER_TEMPLATE_PATH, "r", encoding="utf-8") as f:
         return f.read()
 
+
 def load_item_template():
     with open(ITEM_TEMPLATE_PATH, "r", encoding="utf-8") as f:
         return f.read()
+
 
 def render_index_template(
     title,
@@ -37,8 +39,7 @@ def render_index_template(
     template = load_index_template()
 
     return (
-        template
-        .replace("{{TITLE}}", title)
+        template.replace("{{TITLE}}", title)
         .replace("{{ITEMS}}", items_html)
         .replace("{{BACK_BUTTON}}", back_button_html)
         .replace('"{{ALL_ITEMS}}"', all_items)
@@ -46,7 +47,9 @@ def render_index_template(
         .replace("{{VIEWER_PATH}}", json.dumps(viewer_path))
         .replace("{{TAILWIND_CSS}}", tailwind_css_path)
         .replace("{{FILE_MANAGEMENT_JS}}", file_management_js_path)
+        .replace("{{PROJECT_NAME}}", json.dumps(PROJECT_NAME))
     )
+
 
 def render_chapter_template(
     title,
@@ -79,20 +82,15 @@ def render_chapter_template(
     previous_chapter_html = ""
 
     if previous_link:
-        previous_chapter_html = (
-            f'<a href="{previous_link}">上一話</a>'
-        )
+        previous_chapter_html = f'<a href="{previous_link}">上一話</a>'
 
     next_chapter_html = ""
 
     if next_link:
-        next_chapter_html = (
-            f'<a href="{next_link}">下一話</a>'
-        )
+        next_chapter_html = f'<a href="{next_link}">下一話</a>'
 
     return (
-        template
-        .replace("{{TITLE}}", title)
+        template.replace("{{TITLE}}", title)
         .replace("{{BACK_BUTTON}}", back_button_html)
         .replace("{{IMAGES}}", images_html)
         .replace("{{PREVIOUS_CHAPTER}}", previous_chapter_html)

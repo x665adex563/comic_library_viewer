@@ -19,7 +19,10 @@ else:
 
         current_dir = parent_dir
 
-SCRIPT_DIR = os.path.join(PROJECT_DIR, "app")
+if getattr(sys, "frozen", False):
+    SCRIPT_DIR = os.path.join(sys._MEIPASS, "app")
+else:
+    SCRIPT_DIR = os.path.join(PROJECT_DIR, "app")
 
 OUTPUT_ROOT = os.path.join(PROJECT_DIR, "_comic_viewer_output")
 os.makedirs(OUTPUT_ROOT, exist_ok=True)

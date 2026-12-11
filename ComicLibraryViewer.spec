@@ -7,10 +7,7 @@ a = Analysis(
     ['main.py'],
     pathex=['app'],
     binaries=[],
-    datas=(
-        Tree('app/assets', prefix='app/assets')
-        + Tree('app/templates', prefix='app/templates')
-    ),
+    datas=[],
     hiddenimports=['protocol_handler'],
     hookspath=[],
     hooksconfig={},
@@ -39,6 +36,8 @@ coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
+    Tree('app/assets', prefix='app/assets'),
+    Tree('app/templates', prefix='app/templates'),
     strip=False,
     upx=False,
     upx_exclude=[],

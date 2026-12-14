@@ -30,7 +30,7 @@ def render_index_template(
     title,
     items_html,
     back_button_html,
-    all_items,
+    search_index_js_path,
     home_page,
     viewer_path,
     tailwind_css_path,
@@ -42,7 +42,7 @@ def render_index_template(
         template.replace("{{TITLE}}", title)
         .replace("{{ITEMS}}", items_html)
         .replace("{{BACK_BUTTON}}", back_button_html)
-        .replace('"{{ALL_ITEMS}}"', all_items)
+        .replace("{{SEARCH_INDEX_JS}}", search_index_js_path)
         .replace("{{HOME_PAGE}}", home_page)
         .replace("{{VIEWER_PATH}}", json.dumps(viewer_path))
         .replace("{{TAILWIND_CSS}}", tailwind_css_path)

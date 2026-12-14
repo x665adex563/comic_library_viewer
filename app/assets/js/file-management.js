@@ -350,7 +350,6 @@ async function regenerateIndex(folder, folderPath, excludeName = null) {
     (item) => item.name !== excludeName,
   );
   const cards = [];
-  const searchItems = [];
 
   for (const item of items) {
     const path = [...folderPath, item.name].join("/");
@@ -369,14 +368,6 @@ async function regenerateIndex(folder, folderPath, excludeName = null) {
     const card = renderItem(item, path, link, thumb);
 
     cards.push(card);
-
-    searchItems.push({
-      name: item.name,
-      type: item.type,
-      link,
-      thumb,
-      path,
-    });
   }
 
   list.replaceChildren(...cards.map((card) => doc.importNode(card, true)));
@@ -400,7 +391,6 @@ async function regenerateIndex(folder, folderPath, excludeName = null) {
     doc,
     htmlName,
     folderPath,
-    searchItems,
   };
 }
 
@@ -432,51 +422,87 @@ async function writeIndexHtml(result) {
 async function syncMovedComicSearch(oldPath, newPath) {
   const output = await getOutputFolderHandle();
 
-  // 建立搬移後的 HTML 連結
-  const outputUrl = new URL(location.href);
-  const segments = outputUrl.pathname.split("/");
-  const rootIndex = segments.findIndex(
-    (segment) => decodeURIComponent(segment) === output.name,
+  // 讀取唯一的共用搜尋索引
+  const file = await output.getFileHandle("search-index.js");
+  const content = await (await file.getFile()).text();
+
+  const prefix = "window.COMIC_SEARCH_INDEX = ";
+
+  if (!content.startsWith(prefix)) {
+    throw new Error("共用搜尋索引格式錯誤");
+  }
+
+  const searchIndex = JSON.parse(
+    content.slice(prefix.length).trim().replace(/;$/, ""),
   );
 
-  if (rootIndex === -1) {
-    throw new Error("無法定位 HTML 輸出根目錄");
+  const encodePath = (path) =>
+    path.split("/").map(encodeURIComponent).join("/");
+
+  const oldPrefix = `${oldPath}/`;
+  const newPrefix = `${newPath}/`;
+
+  // 更新搬移資料夾及所有子孫項目
+  const updatedItems = searchIndex.items.map((item) => {
+    if (item.path !== oldPath && !item.path.startsWith(oldPrefix)) {
+      return item;
+    }
+
+    const suffix = item.path.slice(oldPath.length);
+    const path = newPath + suffix;
+    const encodedPath = encodePath(path);
+
+    let thumb = item.thumb;
+
+    if (thumb) {
+      const decodedThumb = decodeURIComponent(thumb);
+
+      if (decodedThumb.startsWith(oldPrefix)) {
+        thumb = encodePath(newPrefix + decodedThumb.slice(oldPrefix.length));
+      }
+    }
+
+    const link =
+      item.type === "image"
+        ? `${encodedPath}.html`
+        : `${encodedPath}/index.html`;
+
+    return {
+      ...item,
+      path,
+      link,
+      thumb,
+    };
+  });
+
+  // 寫回唯一的共用搜尋索引
+  const updatedContent =
+    "window.COMIC_SEARCH_INDEX = " +
+    JSON.stringify({
+      ...searchIndex,
+      items: updatedItems,
+    }) +
+    ";";
+
+  const writable = await file.createWritable();
+
+  try {
+    await writable.write(updatedContent);
+    await writable.close();
+  } catch (error) {
+    await writable.abort().catch(() => {});
+    throw error;
   }
 
-  outputUrl.pathname = segments.slice(0, rootIndex + 1).join("/") + "/";
+  // 同步目前頁面的搜尋資料
+  window.COMIC_SEARCH_INDEX.items = updatedItems;
 
-  const newLink = new URL(
-    newPath.split("/").map(encodeURIComponent).join("/") + ".html",
-    outputUrl,
-  ).href;
+  const updated = updatedItems.map((item) => ({
+    ...item,
+    link: new URL(item.link, searchIndex.outputRoot).href,
+    thumb: item.thumb ? new URL(item.thumb, searchIndex.libraryRoot).href : "",
+  }));
 
-  const oldPrefix = toFileUrl(`${viewerPath}/${oldPath}/`);
-  const newPrefix = toFileUrl(`${viewerPath}/${newPath}/`);
-
-  // 更新目前頁面的搜尋資料
-  const updateItems = (items) =>
-    items.map((item) => {
-      if (item.path !== oldPath) return item;
-
-      const oldThumb = new URL(item.thumb, location.href).href;
-
-      return {
-        ...item,
-        path: newPath,
-        link: newLink,
-        thumb: oldThumb.startsWith(oldPrefix)
-          ? newPrefix + oldThumb.slice(oldPrefix.length)
-          : oldThumb,
-      };
-    });
-
-  const originalItem = all.find((item) => item.path === oldPath);
-
-  if (!originalItem) {
-    throw new Error(`找不到搬移漫畫的搜尋資料：${oldPath}`);
-  }
-
-  const updated = updateItems(all);
   all.splice(0, all.length, ...updated);
 
   // 舊卡片樣板已不適用，交由搜尋函式重新建立

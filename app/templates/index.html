@@ -74,6 +74,8 @@
       ↑
     </button>
 
+    <script src="{{SEARCH_INDEX_JS}}"></script>
+
     <script>
         const SCROLL_POSITION_KEY = `comicScrollPosition:${location.pathname}`;
 
@@ -115,7 +117,15 @@
           }
       });
 
-      const all = "{{ALL_ITEMS}}";
+      const searchIndex = window.COMIC_SEARCH_INDEX;
+
+      const all = searchIndex.items.map((item) => ({
+        ...item,
+        link: new URL(item.link, searchIndex.outputRoot).href,
+        thumb: item.thumb
+          ? new URL(item.thumb, searchIndex.libraryRoot).href
+          : "",
+      }));
       const HOME_PAGE = "{{HOME_PAGE}}";
       const viewerPath = {{VIEWER_PATH}};
       const READING_HISTORY_KEY = `readingHistory:${viewerPath}`;

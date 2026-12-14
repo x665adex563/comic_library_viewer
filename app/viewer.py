@@ -1,6 +1,8 @@
 import json
 import os
 import html
+from pathlib import Path
+from urllib.parse import quote
 from core.paths import SCRIPT_DIR, html_safe_path
 from core.templates import (
     FILE_MANAGEMENT_TEMPLATE_PATH,
@@ -15,6 +17,7 @@ from core.scanner import (
 )
 from natsort import os_sorted
 
+
 def render_item_html(item, library_root):
     template = load_item_template()
 
@@ -28,8 +31,7 @@ def render_item_html(item, library_root):
     )
 
     return (
-        template
-        .replace("{{LINK}}", item.link)
+        template.replace("{{LINK}}", item.link)
         .replace("{{THUMB}}", thumb_html)
         .replace("{{NAME}}", item.name)
         .replace(
@@ -37,13 +39,14 @@ def render_item_html(item, library_root):
             html.escape(
                 json.dumps(
                     os.path.relpath(item.path, library_root).replace("\\", "/"),
-                    ensure_ascii=False
+                    ensure_ascii=False,
                 ),
-                quote=True
-            )
+                quote=True,
+            ),
         )
         .replace("{{FILE_MANAGEMENT}}", file_management_html)
     )
+
 
 # --------------------
 # 單話漫畫頁
@@ -84,33 +87,28 @@ def generate_chapter_html(
 
     if previous_item:
         previous_link = html_safe_path(
-            os.path.join(output_dir, f"{previous_item.name}.html"),
-            html_file
+            os.path.join(output_dir, f"{previous_item.name}.html"), html_file
         )
 
     if next_item:
         next_link = html_safe_path(
-            os.path.join(output_dir, f"{next_item.name}.html"),
-            html_file
+            os.path.join(output_dir, f"{next_item.name}.html"), html_file
         )
 
     back_button_html = ""
     parent_link = ""
 
     if parent_index_html:
-        parent_link = html_safe_path(
-            parent_index_html,
-            html_file
-        )
+        parent_link = html_safe_path(parent_index_html, html_file)
 
         back_button_html = (
             '<div id="back" class="ui-fade fixed top-5 left-5 z-[1000]">'
             f'<a class="absolute top-[10px] left-[10px] p-[50px] bg-black text-white '
-            f'no-underline rounded-lg text-[20px] opacity-40 '
-            f'hover:opacity-100 hover:bg-[#222222] transition-[opacity,background] '
+            f"no-underline rounded-lg text-[20px] opacity-40 "
+            f"hover:opacity-100 hover:bg-[#222222] transition-[opacity,background] "
             f'duration-[250ms] ease-in-out" '
             f'href="{parent_link}">←</a>'
-            '</div>'
+            "</div>"
         )
 
     images_html = ""
@@ -251,8 +249,7 @@ def generate_index_html(
     os.makedirs(output_dir, exist_ok=True)
 
     html_file = os.path.join(
-        output_dir,
-        index_name if relative_folder == "." else "index.html"
+        output_dir, index_name if relative_folder == "." else "index.html"
     )
     folder_name = os.path.basename(folder)
 
@@ -260,11 +257,11 @@ def generate_index_html(
         back_button_html = (
             '<div id="back" class="fixed top-5 left-5 z-[1000]">'
             f'<a class="absolute top-[10px] left-[10px] p-[50px] bg-black text-white '
-            f'no-underline rounded-lg text-[20px] opacity-40 '
-            f'hover:opacity-100 hover:bg-[#222222] transition-[opacity,background] '
+            f"no-underline rounded-lg text-[20px] opacity-40 "
+            f"hover:opacity-100 hover:bg-[#222222] transition-[opacity,background] "
             f'duration-[250ms] ease-in-out" '
             f'href="{html_safe_path(parent_index_html, html_file)}">←</a>'
-            '</div>'
+            "</div>"
         )
     else:
         back_button_html = ""
@@ -274,17 +271,12 @@ def generate_index_html(
     items_html = ""
 
     chapter_items = [
-        item
-        for item in items
-        if item.type == "image" and item.name.isdigit()
+        item for item in items if item.type == "image" and item.name.isdigit()
     ]
 
-    chapter_structure_changed = (
-        changed_directories is not None
-        and any(
-            os.path.dirname(path) == os.path.normpath(folder)
-            for path in changed_directories
-        )
+    chapter_structure_changed = changed_directories is not None and any(
+        os.path.dirname(path) == os.path.normpath(folder)
+        for path in changed_directories
     )
 
     for item in items:
@@ -305,9 +297,7 @@ def generate_index_html(
         if item.type == "image":
             is_series = len(chapter_items) > 1
 
-            chapter_html = os.path.join(
-                output_dir, f"{item.name}.html"
-            )
+            chapter_html = os.path.join(output_dir, f"{item.name}.html")
 
             if (
                 changed_chapters is None
@@ -326,10 +316,7 @@ def generate_index_html(
                 )
 
             link = html_safe_path(chapter_html, html_file)
-            thumb = html_safe_path(
-                os.path.join(d_path, item.images[0]),
-                html_file
-            )
+            thumb = html_safe_path(os.path.join(d_path, item.images[0]), html_file)
 
             item.link = link
             item.thumb = thumb
@@ -349,8 +336,7 @@ def generate_index_html(
             )
 
             item.link = html_safe_path(
-                os.path.join(output_dir, item.name, sub_index),
-                html_file
+                os.path.join(output_dir, item.name, sub_index), html_file
             )
             item.thumb = ""
 
@@ -358,31 +344,72 @@ def generate_index_html(
 
         items_html += render_item_html(item, library_root)
 
-    all_js = json.dumps(
-        [
-            {
-                "name": item.name,
-                "type": item.type,
-                "link": html_safe_path(
-                    os.path.join(
-                        viewer_folder,
-                        os.path.relpath(item.path, library_root) + ".html"
-                    ) if item.type == "image" else os.path.join(
-                        viewer_folder,
-                        os.path.relpath(item.path, library_root),
-                        "index.html"
-                    ),
-                    html_file
-                ),
-                "thumb": item.thumb,
-                "path": os.path.relpath(
-                    item.path, library_root
-                ).replace("\\", "/"),
-            }
-            for item in all_items
-        ],
-        ensure_ascii=False
-    )
+    # 只有根目錄遞迴完成後，才建立完整的共用搜尋索引
+    if parent_index_html is None:
+        search_items = []
+
+        for item in all_items:
+            relative_path = os.path.relpath(item.path, library_root).replace("\\", "/")
+
+            if item.type == "image":
+                target_path = os.path.join(
+                    viewer_folder,
+                    os.path.relpath(item.path, library_root) + ".html",
+                )
+
+                thumb_path = os.path.join(item.path, item.images[0])
+
+                thumb = quote(
+                    os.path.relpath(thumb_path, library_root).replace("\\", "/"),
+                    safe="/",
+                )
+            else:
+                target_path = os.path.join(
+                    viewer_folder,
+                    os.path.relpath(item.path, library_root),
+                    "index.html",
+                )
+
+                thumb = ""
+
+            link = quote(
+                os.path.relpath(target_path, viewer_folder).replace("\\", "/"),
+                safe="/",
+            )
+
+            search_items.append(
+                {
+                    "name": item.name,
+                    "type": item.type,
+                    "link": link,
+                    "thumb": thumb,
+                    "path": relative_path,
+                }
+            )
+
+        search_index = {
+            "outputRoot": Path(viewer_folder).resolve().as_uri() + "/",
+            "libraryRoot": Path(library_root).resolve().as_uri() + "/",
+            "items": search_items,
+        }
+
+        search_index_js = (
+            "window.COMIC_SEARCH_INDEX = "
+            + json.dumps(search_index, ensure_ascii=False)
+            + ";"
+        )
+
+        search_index_file = os.path.join(viewer_folder, "search-index.js")
+
+        index_unchanged = False
+
+        if os.path.isfile(search_index_file):
+            with open(search_index_file, "r", encoding="utf-8") as f:
+                index_unchanged = f.read() == search_index_js
+
+        if not index_unchanged:
+            with open(search_index_file, "w", encoding="utf-8") as f:
+                f.write(search_index_js)
 
     tailwind_css_path = html_safe_path(
         os.path.join(SCRIPT_DIR, "assets", "tailwind-output.css"),
@@ -394,11 +421,16 @@ def generate_index_html(
         html_file,
     )
 
+    search_index_js_path = html_safe_path(
+        os.path.join(viewer_folder, "search-index.js"),
+        html_file,
+    )
+
     template = render_index_template(
         folder_name,
         items_html,
         back_button_html,
-        all_js,
+        search_index_js_path,
         index_name,
         library_root,
         tailwind_css_path,

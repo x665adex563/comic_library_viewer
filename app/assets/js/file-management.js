@@ -430,28 +430,9 @@ async function writeIndexHtml(result) {
 }
 
 async function syncMovedComicSearch(oldPath, newPath) {
-  const totalStart = performance.now();
-  const timings = {
-    getOutput: 0,
-    prepareData: 0,
-    updateCurrentSearch: 0,
-    buildDirectories: 0,
-    getDirectory: 0,
-    readFile: 0,
-    parseHtml: 0,
-    extractSearchData: 0,
-    updateSearchData: 0,
-    serializeHtml: 0,
-    writeFile: 0,
-  };
-
-  let stageStart = performance.now();
-
   const output = await getOutputFolderHandle();
-  timings.getOutput = performance.now() - stageStart;
 
-  stageStart = performance.now();
-
+  // 建立搬移後的 HTML 連結
   const outputUrl = new URL(location.href);
   const segments = outputUrl.pathname.split("/");
   const rootIndex = segments.findIndex(
@@ -472,6 +453,7 @@ async function syncMovedComicSearch(oldPath, newPath) {
   const oldPrefix = toFileUrl(`${viewerPath}/${oldPath}/`);
   const newPrefix = toFileUrl(`${viewerPath}/${newPath}/`);
 
+  // 更新目前頁面的搜尋資料
   const updateItems = (items) =>
     items.map((item) => {
       if (item.path !== oldPath) return item;
@@ -494,170 +476,11 @@ async function syncMovedComicSearch(oldPath, newPath) {
     throw new Error(`找不到搬移漫畫的搜尋資料：${oldPath}`);
   }
 
-  const movedItem = updateItems([originalItem])[0];
-  timings.prepareData = performance.now() - stageStart;
-
-  // 同步目前頁面的搜尋資料
-  stageStart = performance.now();
-
   const updated = updateItems(all);
   all.splice(0, all.length, ...updated);
 
-  timings.updateCurrentSearch = performance.now() - stageStart;
-
-  // 同步各層目錄 HTML 中的搜尋資料
-  stageStart = performance.now();
-
-  const directories = new Set([""]);
-
-  for (const path of [oldPath, newPath]) {
-    const parts = path.split("/").slice(0, -1);
-
-    for (let i = 1; i <= parts.length; i++) {
-      directories.add(parts.slice(0, i).join("/"));
-    }
-  }
-
-  timings.buildDirectories = performance.now() - stageStart;
-
-  const directoryTimings = [];
-  const writeJobs = [];
-
-  for (const path of directories) {
-    const directoryTiming = {
-      path: path || "(root)",
-      getDirectory: 0,
-      readFile: 0,
-      parseHtml: 0,
-      extractSearchData: 0,
-      updateSearchData: 0,
-      serializeHtml: 0,
-      writeFile: 0,
-    };
-
-    stageStart = performance.now();
-
-    let directory = output;
-
-    for (const part of path.split("/").filter(Boolean)) {
-      directory = await directory.getDirectoryHandle(part);
-    }
-
-    directoryTiming.getDirectory = performance.now() - stageStart;
-    timings.getDirectory += directoryTiming.getDirectory;
-
-    const htmlName = path ? "index.html" : `${output.name}.html`;
-
-    stageStart = performance.now();
-
-    const file = await directory.getFileHandle(htmlName);
-    const content = await (await file.getFile()).text();
-
-    directoryTiming.readFile = performance.now() - stageStart;
-    timings.readFile += directoryTiming.readFile;
-
-    stageStart = performance.now();
-
-    const doc = new DOMParser().parseFromString(content, "text/html");
-
-    directoryTiming.parseHtml = performance.now() - stageStart;
-    timings.parseHtml += directoryTiming.parseHtml;
-
-    stageStart = performance.now();
-
-    const script = [...doc.querySelectorAll("script")].find((element) =>
-      element.textContent.includes("const all = "),
-    );
-
-    if (!script) {
-      throw new Error(`${htmlName} 找不到搜尋資料`);
-    }
-
-    const match = script.textContent.match(/const all = (\[[\s\S]*?\]);/);
-
-    if (!match) {
-      throw new Error(`${htmlName} 搜尋資料格式錯誤`);
-    }
-
-    const items = JSON.parse(match[1]);
-
-    directoryTiming.extractSearchData = performance.now() - stageStart;
-    timings.extractSearchData += directoryTiming.extractSearchData;
-
-    stageStart = performance.now();
-
-    // 移除舊路徑與重複的新路徑紀錄
-    const updatedItems = updateItems(items).filter(
-      (item) => item.path !== newPath,
-    );
-
-    // 將搬移後的漫畫加入搜尋索引
-    updatedItems.push(movedItem);
-
-    script.textContent = script.textContent.replace(
-      /const all = \[[\s\S]*?\];/,
-      () => `const all = ${JSON.stringify(updatedItems)};`,
-    );
-
-    directoryTiming.updateSearchData = performance.now() - stageStart;
-    timings.updateSearchData += directoryTiming.updateSearchData;
-
-    stageStart = performance.now();
-
-    const html = "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
-
-    directoryTiming.serializeHtml = performance.now() - stageStart;
-    timings.serializeHtml += directoryTiming.serializeHtml;
-
-    writeJobs.push({
-      file,
-      html,
-      directoryTiming,
-    });
-
-    directoryTimings.push(directoryTiming);
-  }
-  // 同時寫入所有更新後的 HTML
-  await Promise.all(
-    writeJobs.map(async ({ file, html, directoryTiming }) => {
-      let writeStart = performance.now();
-
-      const writable = await file.createWritable();
-      const createWritableTime = performance.now() - writeStart;
-
-      try {
-        writeStart = performance.now();
-        await writable.write(html);
-        const writeTime = performance.now() - writeStart;
-
-        writeStart = performance.now();
-        await writable.close();
-        const closeTime = performance.now() - writeStart;
-
-        directoryTiming.writeFile = createWritableTime + writeTime + closeTime;
-
-        timings.writeFile += directoryTiming.writeFile;
-
-        console.log(`搜尋索引寫入 ${directoryTiming.path}：`, {
-          createWritable: createWritableTime.toFixed(2),
-          write: writeTime.toFixed(2),
-          close: closeTime.toFixed(2),
-        });
-      } catch (error) {
-        await writable.abort().catch(() => {});
-        throw error;
-      }
-    }),
-  );
   // 舊卡片樣板已不適用，交由搜尋函式重新建立
   cardTemplates.delete(oldPath);
-
-  console.log("搜尋索引各目錄耗時 (ms)：", directoryTimings);
-  console.log("搜尋索引階段耗時 (ms)：", timings);
-  console.log(
-    "搜尋索引函式總耗時 (ms)：",
-    (performance.now() - totalStart).toFixed(2),
-  );
 }
 
 async function regenerateChapter(oldPath, newPath) {

@@ -228,6 +228,219 @@ def generate_chapter_html(
     return html_file
 
 
+def generate_single_index_html(
+    folder,
+    viewer_folder,
+    index_name,
+    parent_index_html,
+    library_root,
+):
+    return generate_index_html(
+        folder,
+        viewer_folder,
+        index_name,
+        parent_index_html=parent_index_html,
+        library_root=library_root,
+        recursive=False,
+        update_search_index=False,
+    )
+
+
+def regenerate_moved_directory_html(
+    folder,
+    viewer_folder,
+    library_root,
+    parent_index_html,
+):
+    relative_folder = os.path.relpath(folder, library_root)
+    index_name = "index.html"
+
+    generate_single_index_html(
+        folder,
+        viewer_folder,
+        index_name,
+        parent_index_html,
+        library_root,
+    )
+
+    output_dir = os.path.join(viewer_folder, relative_folder)
+    current_index_html = os.path.join(output_dir, index_name)
+
+    for item in scan_directory(folder):
+        if item.type == "folder":
+            regenerate_moved_directory_html(
+                item.path,
+                viewer_folder,
+                library_root,
+                current_index_html,
+            )
+
+
+def regenerate_moved_item_html(folder, viewer_folder, library_root):
+    parent_folder = os.path.dirname(folder)
+    item_name = os.path.basename(folder)
+
+    parent_relative = os.path.relpath(parent_folder, library_root)
+    parent_output = os.path.join(viewer_folder, parent_relative)
+
+    comic_name = os.path.basename(os.path.normpath(library_root))
+
+    parent_index_name = comic_name + ".html" if parent_relative == "." else "index.html"
+
+    parent_index_html = os.path.join(parent_output, parent_index_name)
+
+    items = scan_directory(parent_folder)
+
+    moved_item = next(
+        (item for item in items if item.name == item_name),
+        None,
+    )
+
+    if moved_item is None:
+        raise FileNotFoundError(f"找不到搬移項目：{folder}")
+
+    if moved_item.type == "folder":
+        regenerate_moved_directory_html(
+            folder,
+            viewer_folder,
+            library_root,
+            parent_index_html,
+        )
+        return
+
+    chapter_items = [
+        item for item in items if item.type == "image" and item.name.isdigit()
+    ]
+
+    chapter_index = (
+        chapter_items.index(moved_item) if moved_item in chapter_items else -1
+    )
+
+    previous_item = chapter_items[chapter_index - 1] if chapter_index > 0 else None
+
+    next_item = (
+        chapter_items[chapter_index + 1]
+        if 0 <= chapter_index < len(chapter_items) - 1
+        else None
+    )
+
+    generate_chapter_html(
+        folder,
+        viewer_folder,
+        parent_index_html,
+        previous_item,
+        next_item,
+        library_root,
+        len(chapter_items) > 1,
+    )
+
+
+def regenerate_directory_index(folder, viewer_folder, library_root):
+    relative_folder = os.path.relpath(folder, library_root)
+    parent_folder = os.path.dirname(folder)
+
+    comic_name = os.path.basename(os.path.normpath(library_root))
+    index_name = comic_name + ".html" if relative_folder == "." else "index.html"
+
+    if relative_folder == ".":
+        parent_index_html = None
+    else:
+        parent_relative = os.path.relpath(parent_folder, library_root)
+        parent_output = os.path.join(viewer_folder, parent_relative)
+
+        parent_index_name = (
+            comic_name + ".html" if parent_relative == "." else "index.html"
+        )
+
+        parent_index_html = os.path.join(parent_output, parent_index_name)
+
+    return generate_single_index_html(
+        folder,
+        viewer_folder,
+        index_name,
+        parent_index_html,
+        library_root,
+    )
+
+
+def update_moved_search_index(
+    source_path,
+    target_path,
+    viewer_folder,
+    library_root,
+):
+    search_index_file = os.path.join(viewer_folder, "search-index.js")
+
+    with open(search_index_file, "r", encoding="utf-8") as f:
+        content = f.read()
+
+    prefix = "window.COMIC_SEARCH_INDEX = "
+    search_index = json.loads(content.removeprefix(prefix).removesuffix(";"))
+
+    source_relative = os.path.relpath(source_path, library_root).replace("\\", "/")
+
+    search_index["items"] = [
+        item
+        for item in search_index["items"]
+        if not (
+            item["path"] == source_relative
+            or item["path"].startswith(source_relative + "/")
+        )
+    ]
+
+    def add_item(item):
+        relative_path = os.path.relpath(item.path, library_root).replace("\\", "/")
+
+        if item.type == "image":
+            target_html = relative_path + ".html"
+
+            thumb_path = os.path.join(item.path, item.images[0])
+
+            thumb = quote(
+                os.path.relpath(thumb_path, library_root).replace("\\", "/"),
+                safe="/",
+            )
+        else:
+            target_html = relative_path + "/index.html"
+            thumb = ""
+
+        search_index["items"].append(
+            {
+                "name": item.name,
+                "type": item.type,
+                "link": quote(target_html, safe="/"),
+                "thumb": thumb,
+                "path": relative_path,
+            }
+        )
+
+        if item.type == "folder":
+            for child in scan_directory(item.path):
+                add_item(child)
+
+    parent_items = scan_directory(os.path.dirname(target_path))
+
+    moved_item = next(
+        (
+            item
+            for item in parent_items
+            if os.path.normcase(os.path.abspath(item.path))
+            == os.path.normcase(os.path.abspath(target_path))
+        ),
+        None,
+    )
+
+    if moved_item is None:
+        raise FileNotFoundError(f"搜尋索引找不到搬移項目：{target_path}")
+
+    add_item(moved_item)
+
+    search_index_js = prefix + json.dumps(search_index, ensure_ascii=False) + ";"
+
+    with open(search_index_file, "w", encoding="utf-8") as f:
+        f.write(search_index_js)
+
+
 # --------------------
 # 目錄頁
 # --------------------
@@ -240,6 +453,8 @@ def generate_index_html(
     library_root=None,
     changed_chapters=None,
     changed_directories=None,
+    recursive=True,
+    update_search_index=True,
 ):
     if all_items is None:
         all_items = []
@@ -324,16 +539,19 @@ def generate_index_html(
         else:
             sub_index = "index.html"
 
-            generate_index_html(
-                d_path,
-                viewer_folder,
-                sub_index,
-                html_file,
-                all_items,
-                library_root,
-                changed_chapters,
-                changed_directories,
-            )
+            if recursive:
+                generate_index_html(
+                    d_path,
+                    viewer_folder,
+                    sub_index,
+                    html_file,
+                    all_items,
+                    library_root,
+                    changed_chapters,
+                    changed_directories,
+                    recursive=True,
+                    update_search_index=False,
+                )
 
             item.link = html_safe_path(
                 os.path.join(output_dir, item.name, sub_index), html_file
@@ -345,7 +563,7 @@ def generate_index_html(
         items_html += render_item_html(item, library_root)
 
     # 只有根目錄遞迴完成後，才建立完整的共用搜尋索引
-    if parent_index_html is None:
+    if parent_index_html is None and update_search_index:
         search_items = []
 
         for item in all_items:

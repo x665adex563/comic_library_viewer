@@ -216,36 +216,69 @@ async function getStatusHandle() {
   });
 }
 
-async function waitForComicMove(sourceParent, destination, name) {
+async function waitForComicMove(requestId) {
   const timeout = 10 * 60 * 1000;
   const startedAt = Date.now();
 
+  const projectRoot = await getProjectRootHandle();
+  const outputRoot = await projectRoot.getDirectoryHandle(
+    "_comic_viewer_output",
+  );
+
   while (Date.now() - startedAt < timeout) {
-    let sourceExists = true;
-    let destinationExists = true;
-
     try {
-      await sourceParent.getDirectoryHandle(name);
-    } catch (error) {
-      if (error.name !== "NotFoundError") throw error;
-      sourceExists = false;
-    }
+      const file = await outputRoot.getFileHandle("_comic_move_status.json");
 
-    try {
-      await destination.getDirectoryHandle(name);
-    } catch (error) {
-      if (error.name !== "NotFoundError") throw error;
-      destinationExists = false;
-    }
+      const content = await (await file.getFile()).text();
+      const status = JSON.parse(content);
 
-    if (!sourceExists && destinationExists) {
-      return;
+      if (status.request_id === requestId) {
+        if (status.status === "success") {
+          return status;
+        }
+
+        if (status.status === "error") {
+          throw new Error(status.error || "Python 搬移或索引更新失敗");
+        }
+      }
+    } catch (error) {
+      if (error.name !== "NotFoundError") {
+        throw error;
+      }
     }
 
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
 
-  throw new Error("等待搬移逾時，請確認 EXE 是否成功執行");
+  throw new Error("等待 Python 搬移作業逾時，請確認 EXE 是否成功執行");
+}
+
+async function refreshComicSearchData(oldPath) {
+  const output = await getOutputFolderHandle();
+  const file = await output.getFileHandle("search-index.js");
+  const content = await (await file.getFile()).text();
+
+  const prefix = "window.COMIC_SEARCH_INDEX = ";
+
+  const searchIndex = JSON.parse(
+    content.slice(prefix.length).trim().replace(/;$/, ""),
+  );
+
+  window.COMIC_SEARCH_INDEX.items = searchIndex.items;
+
+  const updatedItems = searchIndex.items.map((item) => ({
+    ...item,
+    link: new URL(item.link, searchIndex.outputRoot).href,
+    thumb: item.thumb ? new URL(item.thumb, searchIndex.libraryRoot).href : "",
+  }));
+
+  all.splice(0, all.length, ...updatedItems);
+
+  for (const path of cardTemplates.keys()) {
+    if (path === oldPath || path.startsWith(`${oldPath}/`)) {
+      cardTemplates.delete(path);
+    }
+  }
 }
 
 async function scanDirectory(folder) {
@@ -256,22 +289,28 @@ async function scanDirectory(folder) {
   for await (const [name, entry] of folder.entries()) {
     if (entry.kind !== "directory") continue;
 
-    const imageFiles = [];
+    let firstImage = null;
 
     for await (const [fileName, child] of entry.entries()) {
-      if (child.kind === "file" && imageExts.test(fileName)) {
-        imageFiles.push(fileName);
+      if (child.kind !== "file" || !imageExts.test(fileName)) {
+        continue;
+      }
+
+      if (
+        firstImage === null ||
+        fileName.localeCompare(firstImage, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }) < 0
+      ) {
+        firstImage = fileName;
       }
     }
 
-    imageFiles.sort((a, b) =>
-      a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
-    );
-
     const item = {
       name,
-      type: imageFiles.length ? "image" : "folder",
-      images: imageFiles,
+      type: firstImage ? "image" : "folder",
+      images: firstImage ? [firstImage] : [],
     };
 
     if (item.type === "image") {
@@ -372,21 +411,6 @@ async function regenerateIndex(folder, folderPath, excludeName = null) {
 
   list.replaceChildren(...cards.map((card) => doc.importNode(card, true)));
 
-  const scripts = [...doc.querySelectorAll("script")];
-
-  const searchScript = scripts.find((script) =>
-    script.textContent.includes("const all = "),
-  );
-
-  if (!searchScript) {
-    throw new Error(`${htmlName} 找不到搜尋資料`);
-  }
-
-  searchScript.textContent = searchScript.textContent.replace(
-    /const all = \[[\s\S]*?\];/,
-    () => `const all = ${JSON.stringify(searchItems)};`,
-  );
-
   return {
     doc,
     htmlName,
@@ -404,231 +428,6 @@ async function writeIndexHtml(result) {
   }
 
   const file = await directory.getFileHandle(result.htmlName);
-
-  const writable = await file.createWritable();
-
-  try {
-    await writable.write(
-      "<!DOCTYPE html>\n" + result.doc.documentElement.outerHTML,
-    );
-
-    await writable.close();
-  } catch (error) {
-    await writable.abort().catch(() => {});
-    throw error;
-  }
-}
-
-async function syncMovedComicSearch(oldPath, newPath) {
-  const output = await getOutputFolderHandle();
-
-  // 讀取唯一的共用搜尋索引
-  const file = await output.getFileHandle("search-index.js");
-  const content = await (await file.getFile()).text();
-
-  const prefix = "window.COMIC_SEARCH_INDEX = ";
-
-  if (!content.startsWith(prefix)) {
-    throw new Error("共用搜尋索引格式錯誤");
-  }
-
-  const searchIndex = JSON.parse(
-    content.slice(prefix.length).trim().replace(/;$/, ""),
-  );
-
-  const encodePath = (path) =>
-    path.split("/").map(encodeURIComponent).join("/");
-
-  const oldPrefix = `${oldPath}/`;
-  const newPrefix = `${newPath}/`;
-
-  // 更新搬移資料夾及所有子孫項目
-  const updatedItems = searchIndex.items.map((item) => {
-    if (item.path !== oldPath && !item.path.startsWith(oldPrefix)) {
-      return item;
-    }
-
-    const suffix = item.path.slice(oldPath.length);
-    const path = newPath + suffix;
-    const encodedPath = encodePath(path);
-
-    let thumb = item.thumb;
-
-    if (thumb) {
-      const decodedThumb = decodeURIComponent(thumb);
-
-      if (decodedThumb.startsWith(oldPrefix)) {
-        thumb = encodePath(newPrefix + decodedThumb.slice(oldPrefix.length));
-      }
-    }
-
-    const link =
-      item.type === "image"
-        ? `${encodedPath}.html`
-        : `${encodedPath}/index.html`;
-
-    return {
-      ...item,
-      path,
-      link,
-      thumb,
-    };
-  });
-
-  // 寫回唯一的共用搜尋索引
-  const updatedContent =
-    "window.COMIC_SEARCH_INDEX = " +
-    JSON.stringify({
-      ...searchIndex,
-      items: updatedItems,
-    }) +
-    ";";
-
-  const writable = await file.createWritable();
-
-  try {
-    await writable.write(updatedContent);
-    await writable.close();
-  } catch (error) {
-    await writable.abort().catch(() => {});
-    throw error;
-  }
-
-  // 同步目前頁面的搜尋資料
-  window.COMIC_SEARCH_INDEX.items = updatedItems;
-
-  const updated = updatedItems.map((item) => ({
-    ...item,
-    link: new URL(item.link, searchIndex.outputRoot).href,
-    thumb: item.thumb ? new URL(item.thumb, searchIndex.libraryRoot).href : "",
-  }));
-
-  all.splice(0, all.length, ...updated);
-
-  // 舊卡片樣板已不適用，交由搜尋函式重新建立
-  cardTemplates.delete(oldPath);
-}
-
-async function regenerateChapter(oldPath, newPath) {
-  const output = await getOutputFolderHandle();
-  const parts = oldPath.split("/");
-  const name = parts.at(-1);
-  const htmlName = `${name}.html`;
-
-  let directory = output;
-
-  for (const part of parts.slice(0, -1)) {
-    directory = await directory.getDirectoryHandle(part);
-  }
-
-  const file = await directory.getFileHandle(htmlName);
-  const content = await (await file.getFile()).text();
-  const doc = new DOMParser().parseFromString(content, "text/html");
-  const images = [...doc.querySelectorAll("img[src]")];
-
-  // 更新漫畫來源路徑
-  const sourcePath = doc.querySelector("#comic-source-path");
-
-  if (sourcePath) {
-    sourcePath.textContent = newPath.split("/").slice(0, -1).join("/");
-  }
-
-  const oldPrefix = toFileUrl(`${viewerPath}/${oldPath}/`);
-  const newPrefix = toFileUrl(`${viewerPath}/${newPath}/`);
-
-  // 定位實際的 HTML 輸出根目錄
-  const url = new URL(location.href);
-  const segments = url.pathname.split("/");
-
-  const outputIndex = segments.findIndex(
-    (segment, index) =>
-      decodeURIComponent(segment) === "_comic_viewer_output" &&
-      decodeURIComponent(segments[index + 1] || "") === output.name,
-  );
-
-  if (outputIndex === -1) {
-    throw new Error("無法定位 HTML 輸出根目錄");
-  }
-
-  const outputRootUrl = new URL(url.href);
-  outputRootUrl.pathname = segments.slice(0, outputIndex + 2).join("/") + "/";
-
-  // 以原始閱讀 HTML 的位置作為相對路徑基準
-  const baseUrl = new URL(
-    [...parts.slice(0, -1), htmlName].map(encodeURIComponent).join("/"),
-    outputRootUrl,
-  );
-
-  let updated = 0;
-
-  for (const img of images) {
-    const src = img.getAttribute("src");
-    const absoluteUrl = new URL(src, baseUrl).href;
-
-    const oldPathDecoded = decodeURI(oldPrefix);
-    const absoluteDecoded = decodeURI(absoluteUrl).replace(
-      /^file:\/\/\/([a-z])%3A\//i,
-      "file:///$1:/",
-    );
-
-    if (!absoluteDecoded.startsWith(oldPathDecoded)) continue;
-
-    const relativePath = absoluteDecoded.slice(oldPathDecoded.length);
-
-    img.setAttribute("src", newPrefix + relativePath);
-    updated++;
-  }
-
-  for (const element of doc.querySelectorAll("link[href], script[src]")) {
-    const attribute = element.hasAttribute("href") ? "href" : "src";
-    const value = element.getAttribute(attribute);
-
-    if (!value) continue;
-
-    element.setAttribute(attribute, new URL(value, baseUrl).href);
-  }
-
-  const destinationParent = newPath.split("/").slice(0, -1);
-
-  const indexName =
-    destinationParent.length === 0 ? `${output.name}.html` : "index.html";
-
-  const parentIndexUrl = encodeURIComponent(indexName);
-
-  for (const script of doc.querySelectorAll("script:not([src])")) {
-    if (!script.textContent.includes("const parentIndex =")) continue;
-
-    script.textContent = script.textContent.replace(
-      /const parentIndex = "[^"]*";/,
-      `const parentIndex = ${JSON.stringify(parentIndexUrl)};`,
-    );
-
-    break;
-  }
-
-  const backLink = doc.querySelector("#back a[href]");
-
-  if (backLink) {
-    backLink.setAttribute("href", parentIndexUrl);
-  }
-
-  return { doc, htmlName, newPath, updated };
-}
-
-async function writeChapterHtml(result) {
-  const output = await getOutputFolderHandle();
-
-  let directory = output;
-
-  for (const part of result.newPath.split("/").slice(0, -1)) {
-    directory = await directory.getDirectoryHandle(part, {
-      create: true,
-    });
-  }
-
-  const file = await directory.getFileHandle(result.htmlName, {
-    create: true,
-  });
 
   const writable = await file.createWritable();
 
@@ -680,136 +479,6 @@ function renderItem(item, path, link, thumb) {
   }
 
   return card;
-}
-
-async function relocateComicHtml(source, oldPath, newPath) {
-  let stage = "取得 HTML 輸出資料夾";
-
-  try {
-    const output = await getOutputFolderHandle();
-
-    stage = "掃描搬移後的子資料夾";
-    const folders = await scanFolders(source);
-
-    let containsImages = false;
-
-    for await (const [name, entry] of source.entries()) {
-      if (entry.kind === "file" && /\.(jpg|jpeg|png|webp)$/i.test(name)) {
-        containsImages = true;
-        break;
-      }
-    }
-
-    if (containsImages) {
-      stage = "重新產生漫畫閱讀 HTML";
-      const chapter = await regenerateChapter(oldPath, newPath);
-
-      if (chapter.updated === 0) {
-        throw new Error(`閱讀頁未更新圖片：${oldPath}`);
-      }
-
-      stage = "寫入漫畫閱讀 HTML";
-      await writeChapterHtml(chapter);
-      return;
-    }
-
-    stage = "取得原本的漫畫索引目錄";
-    let oldDir = output;
-
-    for (const part of oldPath.split("/")) {
-      oldDir = await oldDir.getDirectoryHandle(part);
-    }
-
-    stage = "讀取原本的 index.html";
-    const oldFile = await oldDir.getFileHandle("index.html");
-    const content = await (await oldFile.getFile()).text();
-    const doc = new DOMParser().parseFromString(content, "text/html");
-
-    stage = "更新搬移後的索引 HTML";
-
-    const url = new URL(location.href);
-    const segments = url.pathname.split("/");
-
-    const outputIndex = segments.findIndex(
-      (segment) => decodeURIComponent(segment) === output.name,
-    );
-
-    if (outputIndex === -1) {
-      throw new Error("無法定位 HTML 輸出根目錄");
-    }
-
-    const outputRootUrl = new URL(url.href);
-
-    outputRootUrl.pathname = segments.slice(0, outputIndex + 1).join("/") + "/";
-
-    const oldBase = new URL(
-      [...oldPath.split("/"), "index.html"].map(encodeURIComponent).join("/"),
-      outputRootUrl,
-    );
-
-    for (const element of doc.querySelectorAll("link[href], script[src]")) {
-      const attribute = element.hasAttribute("href") ? "href" : "src";
-      const value = element.getAttribute(attribute);
-
-      if (value) {
-        element.setAttribute(attribute, new URL(value, oldBase).href);
-      }
-    }
-
-    const parent = newPath.split("/").slice(0, -1);
-
-    const parentIndex =
-      parent.length === 0
-        ? `../${encodeURIComponent(output.name)}.html`
-        : "../index.html";
-
-    const back = doc.querySelector("#back a[href]");
-
-    if (back) {
-      back.setAttribute("href", parentIndex);
-    }
-
-    let newDir = output;
-
-    for (const part of newPath.split("/")) {
-      newDir = await newDir.getDirectoryHandle(part, { create: true });
-    }
-
-    const newFile = await newDir.getFileHandle("index.html", {
-      create: true,
-    });
-
-    const writable = await newFile.createWritable();
-
-    try {
-      await writable.write("<!DOCTYPE html>\n" + doc.documentElement.outerHTML);
-      await writable.close();
-    } catch (error) {
-      await writable.abort().catch(() => {});
-      throw error;
-    }
-
-    for (const name of folders) {
-      const child = await source.getDirectoryHandle(name);
-
-      await relocateComicHtml(
-        child,
-        `${oldPath}/${name}`,
-        `${newPath}/${name}`,
-      );
-    }
-
-    const indexResult = await regenerateIndex(source, newPath.split("/"));
-
-    await writeIndexHtml(indexResult);
-  } catch (error) {
-    console.error("relocateComicHtml 失敗階段：", stage);
-    console.error("oldPath：", oldPath);
-    console.error("newPath：", newPath);
-    console.error("錯誤：", error);
-
-    throw error;
-  }
 }
 
 function showMoveStatus(message) {
@@ -926,59 +595,26 @@ async function moveComic(card) {
       ...destinationPath,
     );
 
+    const requestId = crypto.randomUUID();
+
     const params = new URLSearchParams({
       source: sourceAbsolutePath,
       destination: destinationAbsolutePath,
       root: viewerPath,
+      request_id: requestId,
     });
 
     console.time("2. 外部程式啟動與等待");
 
-    const waitPromise = waitForComicMove(sourceParent, destination, name);
+    const waitPromise = waitForComicMove(requestId);
 
     window.location.href = `comicviewer://move-folder?${params.toString()}`;
 
-    try {
-      await waitPromise;
-    } catch (error) {
-      throw new Error(`漫畫資料夾移動失敗：${error.message}`);
-    }
+    await waitPromise;
+
+    await refreshComicSearchData(path);
 
     console.timeEnd("2. 外部程式啟動與等待");
-
-    console.time("1. 更新 HTML 與索引");
-
-    let stage = "取得搬移後的漫畫資料夾";
-
-    try {
-      // 原生移動完成後，重新取得目的地資料夾 Handle
-      const target = await destination.getDirectoryHandle(name);
-
-      console.time("3. 更新漫畫 HTML");
-      await relocateComicHtml(target, path, targetPath);
-      console.timeEnd("3. 更新漫畫 HTML");
-
-      console.time("4. 更新目的地索引");
-      const destinationIndex = await regenerateIndex(
-        destination,
-        destinationPath,
-      );
-      await writeIndexHtml(destinationIndex);
-      console.timeEnd("4. 更新目的地索引");
-
-      console.time("5. 更新來源索引");
-      const sourceIndex = await regenerateIndex(sourceParent, sourcePath);
-      await writeIndexHtml(sourceIndex);
-      console.timeEnd("5. 更新來源索引");
-
-      console.time("6. 同步搜尋索引");
-      await syncMovedComicSearch(path, targetPath);
-      console.timeEnd("6. 同步搜尋索引");
-    } catch (error) {
-      throw new Error(`資料夾已搬移，但索引更新失敗：${error.message}`);
-    }
-
-    console.timeEnd("1. 更新 HTML 與索引");
 
     card.remove();
 

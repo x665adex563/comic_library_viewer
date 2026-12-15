@@ -5,6 +5,7 @@ from natsort import os_sorted
 
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 
+
 @dataclass
 class ViewerItem:
     name: str
@@ -13,6 +14,7 @@ class ViewerItem:
     type: str
     link: str = ""
     thumb: str = ""
+
 
 def scan_folder(folder):
     """記錄所有資料夾與檔案的狀態。"""
@@ -28,7 +30,8 @@ def scan_folder(folder):
         for filename in files:
             path = os.path.join(current_root, filename)
             relative_path = (
-                filename if relative_root == "."
+                filename
+                if relative_root == "."
                 else os.path.join(relative_root, filename)
             )
             stat = os.stat(path)
@@ -40,20 +43,26 @@ def scan_folder(folder):
 
     return snapshot
 
-def scan_folder_incremental(folder, previous_snapshot, previous_directories, current_directories):
+
+def scan_folder_incremental(
+    folder, previous_snapshot, previous_directories, current_directories
+):
     """只重新掃描有變動的資料夾，其餘沿用舊紀錄。"""
     previous_snapshot = previous_snapshot or {}
     previous_directories = previous_directories or {}
 
     changed = {
-        path for path, mtime in current_directories.items()
+        path
+        for path, mtime in current_directories.items()
         if previous_directories.get(path) != mtime
     }
 
     snapshot = {}
 
     for path, data in previous_snapshot.items():
-        directory = path if data.get("type") == "directory" else os.path.dirname(path) or "."
+        directory = (
+            path if data.get("type") == "directory" else os.path.dirname(path) or "."
+        )
 
         if directory in current_directories and directory not in changed:
             snapshot[path] = data
@@ -73,7 +82,8 @@ def scan_folder_incremental(folder, previous_snapshot, previous_directories, cur
 
                 stat = entry.stat()
                 relative_path = (
-                    entry.name if relative_root == "."
+                    entry.name
+                    if relative_root == "."
                     else os.path.join(relative_root, entry.name)
                 )
 
@@ -83,6 +93,7 @@ def scan_folder_incremental(folder, previous_snapshot, previous_directories, cur
                 }
 
     return snapshot
+
 
 def compare_snapshots(previous, current):
     """比較兩次掃描結果，找出新增、修改、刪除的路徑。"""
@@ -98,6 +109,7 @@ def compare_snapshots(previous, current):
 
     return added, modified, deleted
 
+
 def scan_directory_times(folder):
     """只記錄所有資料夾的修改時間。"""
     snapshot = {}
@@ -109,6 +121,7 @@ def scan_directory_times(folder):
         snapshot[relative_path] = os.stat(current_root).st_mtime_ns
 
     return snapshot
+
 
 def get_changed_chapters(folder, previous, current):
     chapters = set()
@@ -129,11 +142,10 @@ def get_changed_chapters(folder, previous, current):
             # 檔案變動，取得所屬資料夾
             chapter_path = os.path.dirname(path)
 
-        chapters.add(
-            os.path.normpath(os.path.join(folder, chapter_path))
-        )
+        chapters.add(os.path.normpath(os.path.join(folder, chapter_path)))
 
     return chapters
+
 
 def get_changed_directories(previous, current):
     """取得新增或刪除的資料夾。"""
@@ -151,15 +163,13 @@ def get_changed_directories(previous, current):
 
     return changed
 
+
 def natural_sort_key(s):
-    return [int(t) if t.isdigit() else t.lower() for t in re.split(r'([0-9]+)', s)]
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"([0-9]+)", s)]
+
 
 def scan_directory(folder):
-    subdirs = [
-        d
-        for d in os.listdir(folder)
-        if os.path.isdir(os.path.join(folder, d))
-    ]
+    subdirs = [d for d in os.listdir(folder) if os.path.isdir(os.path.join(folder, d))]
 
     folder_items = []
     image_items = []
@@ -168,31 +178,50 @@ def scan_directory(folder):
         d_path = os.path.join(folder, d)
 
         images = os_sorted(
-            [
-                f
-                for f in os.listdir(d_path)
-                if f.lower().endswith(IMAGE_EXTS)
-            ]
+            [f for f in os.listdir(d_path) if f.lower().endswith(IMAGE_EXTS)]
         )
 
         if images:
-            item = ViewerItem(
-                name=d,
-                path=d_path,
-                images=images,
-                type="image"
-            )
+            item = ViewerItem(name=d, path=d_path, images=images, type="image")
             image_items.append(item)
         else:
-            item = ViewerItem(
-                name=d,
-                path=d_path,
-                images=[],
-                type="folder"
-            )
+            item = ViewerItem(name=d, path=d_path, images=[], type="folder")
             folder_items.append(item)
 
     folder_items = os_sorted(folder_items, key=lambda item: item.name)
     image_items = os_sorted(image_items, key=lambda item: item.name)
 
     return folder_items + image_items
+
+
+def relocate_snapshot_paths(snapshot, source_relative, target_relative):
+    """將 Snapshot 中搬移子樹的相對路徑更新至新位置。"""
+    source_relative = os.path.normpath(source_relative)
+    target_relative = os.path.normpath(target_relative)
+
+    updated = {}
+
+    for path, data in snapshot.items():
+        path = os.path.normpath(path)
+
+        if path == source_relative:
+            new_path = target_relative
+        elif path.startswith(source_relative + os.sep):
+            new_path = target_relative + path[len(source_relative) :]
+        else:
+            new_path = path
+
+        updated[new_path] = data
+
+    return updated
+
+
+def update_directory_snapshot_times(snapshot, root, *relative_paths):
+    """更新指定目錄在 directory snapshot 中的修改時間。"""
+    for relative_path in set(relative_paths):
+        directory = os.path.join(root, relative_path)
+
+        if os.path.isdir(directory):
+            snapshot[relative_path] = os.stat(directory).st_mtime_ns
+
+    return snapshot
